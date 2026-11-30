@@ -85,6 +85,9 @@ public interface IAnimarrApiClient
     /// <summary>Compute &amp; store per-season absolute offsets (donghua: TMDB
     /// one season, disk split). Returns the diskSeason→offset map.</summary>
     Task<Dictionary<int, int>> ResolveSeasonOffsetsAsync(Guid mediaItemId, CancellationToken ct = default);
+    /// <summary>The user's own placement of a special / film in the viewing
+    /// order — see <see cref="SpecialPlacementRequest"/>.</summary>
+    Task SetSpecialPlacementAsync(Guid mediaItemId, SpecialPlacementRequest request, CancellationToken ct = default);
     Task ApplyImageAsync(Guid mediaItemId, ApplyImageRequest request, CancellationToken ct = default);
 
     // ─── Folder browsing (server-side filesystem) ────────────────────────

@@ -267,6 +267,16 @@ button.d-ep__chip--eye:focus-visible {
     background: var(--ink-2);
     color: var(--text-dim);
 }
+/* A special / film slotted between regular episodes (viewing order). */
+.d-ep__badge--movie,
+.d-ep__badge--special {
+    background: color-mix(in oklch, var(--accent) 18%, transparent);
+    color: var(--accent-hi);
+}
+.d-ep--special:not(.d-ep--list) {
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 55%, transparent);
+}
+.d-ep--special .d-ep__num { font-size: 16px; letter-spacing: 0.02em; }
 .d-ep__badge--watched {
     background: color-mix(in oklch, var(--success) 16%, transparent);
     color: var(--success);

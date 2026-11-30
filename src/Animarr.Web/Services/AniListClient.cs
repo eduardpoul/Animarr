@@ -123,6 +123,74 @@ public class AniListClient(IHttpClientFactory httpFactory, ILogger<AniListClient
         }
     }
 
+    /// <summary>A search hit with what dating a film needs: format, episode
+    /// count, start date and every name it goes by.</summary>
+    public sealed record AniListRelease(
+        int AniListId, string? Format, int? Episodes, DateOnly? StartDate,
+        string? Romaji, string? English, string? Native, IReadOnlyList<string> Synonyms)
+    {
+        public string? DisplayTitle => English ?? Romaji ?? Native;
+        public IEnumerable<string?> Names => Synonyms.Prepend(Native).Prepend(English).Prepend(Romaji);
+    }
+
+    /// <summary>Best AniList match for <paramref name="title"/> with its release
+    /// date — how a film that TMDB doesn't list gets its place between episodes.
+    /// (Match, Definitive) as in <see cref="TryResolveAsync"/>: a null with
+    /// Definitive=false is a transient failure worth retrying.</summary>
+    public async Task<(AniListRelease? Match, bool Definitive)> SearchReleaseAsync(string title, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return (null, true);
+        if (RateLimitRemaining > TimeSpan.Zero) return (null, false);
+        try
+        {
+            var http = httpFactory.CreateClient(ClientName);
+            const string query = """
+                query($search:String){ Media(search:$search, type:ANIME){
+                  id format episodes startDate{year month day}
+                  title{romaji english native} synonyms } }
+                """;
+            var payload = new { query, variables = new { search = title } };
+
+            using var resp = await http.PostAsJsonAsync("/", payload, _json, ct);
+            if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                NoteRateLimited(resp);
+                return (null, false);
+            }
+            if (!resp.IsSuccessStatusCode) return (null, resp.StatusCode == System.Net.HttpStatusCode.NotFound);
+
+            using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            if (!doc.RootElement.TryGetProperty("data", out var data)
+                || !data.TryGetProperty("Media", out var m) || m.ValueKind != JsonValueKind.Object)
+                return (null, true);
+
+            static string? Str(JsonElement o, string name)
+                => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+                    ? v.GetString() : null;
+            static int? Int(JsonElement o, string name)
+                => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
+                    ? v.GetInt32() : null;
+
+            DateOnly? start = null;
+            if (m.TryGetProperty("startDate", out var sd)
+                && Int(sd, "year") is int y && Int(sd, "month") is int mo && Int(sd, "day") is int d)
+            {
+                try { start = new DateOnly(y, mo, d); } catch (ArgumentOutOfRangeException) { }
+            }
+            var t = m.TryGetProperty("title", out var tt) ? tt : default;
+            var synonyms = m.TryGetProperty("synonyms", out var syn) && syn.ValueKind == JsonValueKind.Array
+                ? syn.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                : [];
+            return (new AniListRelease(Int(m, "id") ?? 0, Str(m, "format"), Int(m, "episodes"), start,
+                Str(t, "romaji"), Str(t, "english"), Str(t, "native"), synonyms), true);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "[AniList] release search failed for '{Title}'", title);
+            return (null, false);
+        }
+    }
+
     /// <summary>Fetch one media node with its typed relations (one franchise
     /// BFS step). Query by AniList id, or by MAL id when that's all we have.
     /// Non-anime related nodes (manga adaptations etc.) are filtered out.

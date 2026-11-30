@@ -140,8 +140,11 @@
         _selfRef?.Dispose();
     }
 
-    private static string EpLabel(ContinueWatchItemDto it)
+    private string EpLabel(ContinueWatchItemDto it)
     {
+        // A special / film slotted into the viewing order (season 0).
+        if (it.Season == 0 && it.Episode is int sp)
+            return it.IsMovie ? L["episode.movie"] : L.Get("episode.special_short_fmt", sp);
         var bits = new List<string>();
         if (it.Season is > 0) bits.Add($"S{it.Season}");
         if (it.Episode is not null) bits.Add($"E{it.Episode}");

@@ -509,7 +509,7 @@ internal static class AuthEndpoints
             try { inputs = await resolver.LoadInputsAsync(db, engaged.Select(e => e.MediaItemId).ToList(), ct); }
             catch (Exception) when (!ct.IsCancellationRequested) { inputs = new Dictionary<Guid, MediaFileResolver.Inputs>(); }
 
-            var hits = new List<(Guid Id, int Season, int Episode, bool IsNew, DateTime LastSeenAt)>();
+            var hits = new List<(Guid Id, int Season, int Episode, bool IsNew, DateTime LastSeenAt, bool IsMovie)>();
             foreach (var e in engaged)
             {
                 MediaFileDto[] files;
@@ -521,41 +521,31 @@ internal static class AuthEndpoints
                 }
                 catch { continue; }
 
-                var onDisk = files
-                    .Where(f => f.Episode is not null)
-                    .Select(f => (Season: f.Season ?? 1, Episode: f.Episode!.Value))
-                    .Distinct()
-                    .OrderBy(x => x.Season).ThenBy(x => x.Episode)
-                    .ToList();
+                // The viewing order (WatchOrder): regular episodes with specials
+                // and films slotted in where they belong.
+                var onDisk = WatchOrder.Build(files);
                 if (onDisk.Count == 0) continue;
 
-                var maxWatched = e.Watched
-                    .OrderByDescending(x => x.Season).ThenByDescending(x => x.Episode)
-                    .First();
+                // The furthest watched episode in that order. Watching only
+                // unplaced specials says nothing about where the run stands.
+                var maxIdx = e.Watched.Select(k => WatchOrder.IndexOf(onDisk, k)).DefaultIfEmpty(-1).Max();
+                if (maxIdx < 0) continue;
 
-                // First on-disk episode after the highest watched one that's
-                // still unwatched.
+                // First episode after it that's still unwatched.
                 (int Season, int Episode)? next = null;
-                foreach (var k in onDisk)
-                {
-                    var after = k.Season > maxWatched.Season
-                             || (k.Season == maxWatched.Season && k.Episode > maxWatched.Episode);
-                    if (after && !e.Watched.Contains(k)) { next = k; break; }
-                }
+                int nextIdx = -1;
+                for (int i = maxIdx + 1; i < onDisk.Count; i++)
+                    if (!e.Watched.Contains(onDisk[i])) { next = onDisk[i]; nextIdx = i; break; }
                 if (next is null) continue;
 
                 // IsNew = caught up (everything before next-up watched) AND
                 // next-up is the on-disk finale → a fresh episode landed.
-                var caughtUp = onDisk
-                    .Where(k => k.Season < next.Value.Season
-                             || (k.Season == next.Value.Season && k.Episode < next.Value.Episode))
-                    .All(k => e.Watched.Contains(k));
-                var maxOnDisk = onDisk[^1];
-                var isNew = caughtUp
-                    && next.Value.Season == maxOnDisk.Season
-                    && next.Value.Episode == maxOnDisk.Episode;
+                var caughtUp = onDisk.Take(nextIdx).All(k => e.Watched.Contains(k));
+                var isNew = caughtUp && nextIdx == onDisk.Count - 1;
 
-                hits.Add((e.MediaItemId, next.Value.Season, next.Value.Episode, isNew, e.LastSeenAt));
+                var isFilm = next.Value.Season == 0
+                    && files.Any(f => f.Season == 0 && f.Episode == next.Value.Episode && f.Special?.IsMovie == true);
+                hits.Add((e.MediaItemId, next.Value.Season, next.Value.Episode, isNew, e.LastSeenAt, isFilm));
             }
 
             var ordered = hits.OrderByDescending(h => h.LastSeenAt).Take(limit).ToList();
@@ -599,7 +589,8 @@ internal static class AuthEndpoints
                         RuntimeMs:   rMs,
                         Progress:    pct,
                         LastSeenAt:  h.LastSeenAt,
-                        IsNew:       h.IsNew && !started);
+                        IsNew:       h.IsNew && !started,
+                        IsMovie:     h.IsMovie);
                 })
                 .ToArray();
 

@@ -127,6 +127,17 @@ public class MediaItem
     /// </summary>
     public string? SeasonOffsetsJson { get; set; }
     /// <summary>
+    /// Season-0 specials (films included) and where each sits in the viewing
+    /// order — see <see cref="Animarr.Web.Services.SpecialsData"/>. Computed by
+    /// SpecialsPlacementService from TMDB air dates (AniList release dates for a
+    /// film TMDB doesn't list); the user's own placements are kept across
+    /// recomputes. Applied on the fly by MediaFileResolver. Null = never computed.
+    /// </summary>
+    public string? SpecialsJson { get; set; }
+    /// <summary>When the specials placement pass last ran for this title. Null =
+    /// due (never ran, or a finished download / re-identification reset it).</summary>
+    public DateTime? LastSpecialsCheckAt { get; set; }
+    /// <summary>
     /// JSON array of top-3 search candidates when status is NeedsReview.
     /// Cleared after user picks one.
     /// </summary>

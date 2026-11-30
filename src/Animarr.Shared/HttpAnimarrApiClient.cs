@@ -215,6 +215,12 @@ public sealed class HttpAnimarrApiClient : IAnimarrApiClient
         resp.EnsureSuccessStatusCode();
     }
 
+    public async Task SetSpecialPlacementAsync(Guid mediaItemId, SpecialPlacementRequest request, CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync(ApiRoutes.MediaSpecialsFor(mediaItemId), request, JsonOpts, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
     public async Task<int> ResolveEpisodesWithLlmAsync(Guid mediaItemId, CancellationToken ct = default)
     {
         using var resp = await _http.PostAsync(ApiRoutes.MediaResolveEpisodesFor(mediaItemId), null, ct);

@@ -597,7 +597,10 @@ public class TorrentEngineService : BackgroundService
                         .Where(m => ownerIds.Contains(m.FolderId))
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(m => m.LastSegmentScanAt,   (DateTime?)null)
-                            .SetProperty(m => m.LastTrickplayScanAt, (DateTime?)null));
+                            .SetProperty(m => m.LastTrickplayScanAt, (DateTime?)null)
+                            // A film downloaded into a series folder: the specials
+                            // sweep gives it its slot and place between episodes.
+                            .SetProperty(m => m.LastSpecialsCheckAt, (DateTime?)null));
                     if (cleared > 0)
                         _logger.LogInformation("[Segments] torrent {Hash} done → cleared segment/trickplay scan gates for its title", infoHash);
                 }

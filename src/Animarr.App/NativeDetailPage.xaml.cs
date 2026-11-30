@@ -111,7 +111,10 @@ public partial class NativeDetailPage : ContentPage
             PlayFile(_continue.Season, _continue.Episode, cf, _continue.ProgressMs ?? 0);
         else
         {
-            var f = _files.FirstOrDefault(x => !string.IsNullOrEmpty(x.FilePath));
+            // The first episode of the viewing order — not whatever file sorts
+            // first (a special).
+            var all = _files.Where(x => !string.IsNullOrEmpty(x.FilePath)).Select(x => x.ToDto()).ToList();
+            var f = WatchOrder.OrderFiles(all).FirstOrDefault() ?? all.FirstOrDefault();
             PlayFile(f?.Season, f?.Episode, f?.FilePath, 0);
         }
     }
@@ -368,35 +371,47 @@ public partial class NativeDetailPage : ContentPage
             return new List<EpisodeVm> { movieEp };
         }
 
-        var active    = it.Seasons?.FirstOrDefault(s => s.Number == _activeSeason);
-        var maxFileEp = _files.Where(f => (f.Season ?? 1) == _activeSeason)
-                              .Select(f => f.Episode ?? 0).DefaultIfEmpty(0).Max();
-        var count = Math.Max(active?.EpisodeCount ?? 0, maxFileEp);
-        if (count == 0) count = 1;
+        var active  = it.Seasons?.FirstOrDefault(s => s.Number == _activeSeason);
+        var files   = _files.Select(f => f.ToDto()).ToList();
+        var numbers = SeasonLayout.Numbers(files, _activeSeason, active?.EpisodeCount ?? 0);
+        // Specials and films slotted between this season's episodes in the
+        // viewing order, as on the web page.
+        var lastSeason = _activeSeason == SeasonLayout.LastRegularSeason(
+            it.Seasons?.Select(s => s.Number) ?? Enumerable.Empty<int>(), files);
+        var placed = SeasonLayout.PlacedIn(files, _activeSeason, numbers.Count > 0 ? numbers[^1] : 0, lastSeason);
 
-        var eps = new List<EpisodeVm>(count);
-        for (int i = 1; i <= count; i++)
+        var eps = new List<EpisodeVm>(numbers.Count);
+        foreach (var sf in placed[0]) eps.Add(EpisodeFor(0, sf.Episode!.Value, sf, inline: true));
+        foreach (var i in numbers)
         {
-            var f    = _files.FirstOrDefault(x => (x.Season ?? 1) == _activeSeason && x.Episode == i);
-            var have = f is not null;
-            var ws   = _watch.FirstOrDefault(w => (w.Season ?? 1) == _activeSeason && w.Episode == i);
-            var ep = new EpisodeVm
-            {
-                Number   = i.ToString("00"),
-                Title    = _activeSeason == 0 ? TvL.F("detail.special_fmt", "Спецвыпуск {0}", "Special {0}", i) : TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", i),
-                Have     = have,
-                FilePath = f?.FilePath,
-                Season   = _activeSeason,
-                EpisodeNum = i,
-                ResumeMs = ws is { IsWatched: false } ? ws.ProgressMs ?? 0 : 0,
-                IsWatched   = ws?.IsWatched ?? false,
-                WatchFraction = Frac(ws),
-            };
-            ep.Play = new Command(() => PlayFile(ep.Season, ep.EpisodeNum, ep.FilePath, ep.ResumeMs));
-            ep.Menu = new Command(() => ShowEpisodeMenu(ep));
-            eps.Add(ep);
+            var f = files.FirstOrDefault(x => (x.Season ?? 1) == _activeSeason && x.Episode == i);
+            eps.Add(EpisodeFor(_activeSeason, i, f, inline: false));
+            foreach (var sf in placed[i]) eps.Add(EpisodeFor(0, sf.Episode!.Value, sf, inline: true));
         }
         return eps;
+    }
+
+    private EpisodeVm EpisodeFor(int season, int i, MediaFileDto? f, bool inline)
+    {
+        var ws = _watch.FirstOrDefault(w => (w.Season ?? 1) == season && w.Episode == i);
+        var ep = new EpisodeVm
+        {
+            Number   = season != 0 ? i.ToString("00") : f is not null && SeasonLayout.IsFilm(f) ? "▶" : i < 1000 ? i.ToString("00") : "SP",
+            Title    = season != 0 ? TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", i)
+                     : f is null ? TvL.F("detail.special_fmt", "Спецвыпуск {0}", "Special {0}", i)
+                     : inline ? $"{SeasonLayout.Label(f)} · {SeasonLayout.Title(f)}"
+                     : SeasonLayout.Title(f),
+            Have     = f is not null,
+            FilePath = f?.FilePath,
+            Season   = season,
+            EpisodeNum = i,
+            ResumeMs = ws is { IsWatched: false } ? ws.ProgressMs ?? 0 : 0,
+            IsWatched   = ws?.IsWatched ?? false,
+            WatchFraction = Frac(ws),
+        };
+        ep.Play = new Command(() => PlayFile(ep.Season, ep.EpisodeNum, ep.FilePath, ep.ResumeMs));
+        ep.Menu = new Command(() => ShowEpisodeMenu(ep));
+        return ep;
     }
 
     private void AppendEpisodeChunk()
@@ -792,7 +807,14 @@ public partial class NativeDetailPage : ContentPage
         string? PosterPath, string? FanartPath, SeasonDto[]? Seasons);
 
     private sealed record SeasonDto(int Number, int EpisodeCount, string? PosterPath, string? Overview);
-    private sealed record FileDto(int? Season, int? Episode, int? AbsoluteEpisode, string? FilePath);
+    private sealed record FileDto(int? Season, int? Episode, int? AbsoluteEpisode, string? FilePath,
+        string? FileName = null, SpecialInfoDto? Special = null)
+    {
+        /// <summary>The shared DTO, for the shared viewing-order helpers.</summary>
+        public MediaFileDto ToDto()
+            => new(FilePath ?? "", FileName ?? System.IO.Path.GetFileName(FilePath ?? ""), Season, Episode, 0,
+                   AbsoluteEpisode: AbsoluteEpisode, Special: Special);
+    }
 
     public sealed record KvVm(string Key, string Value);
     public sealed record IdVm(string Src, string Id);

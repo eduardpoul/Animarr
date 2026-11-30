@@ -363,11 +363,16 @@ public partial class PlayerPage
 
         // Head: the episode (its name, else "Эп. N") over the title; a film: its name.
         _dEyebrow!.Text = series
-            ? $"{TvL.F("media_detail.season_default", "Сезон {0}", "Season {0}", _season ?? 1)} · {TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", _episode!)}".ToUpperInvariant()
+            ? (_season == 0 && _episode is int spEye
+                ? $"{SeasonName(0)} · {SpecialLabel(spEye)}"
+                : $"{SeasonName(_season ?? 1)} · {TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", _episode!)}").ToUpperInvariant()
             : string.Join(" · ", new[] { _dItem?.Year?.ToString(CultureInfo.InvariantCulture), _dItem?.Studio }
                   .Where(s => !string.IsNullOrWhiteSpace(s))).ToUpperInvariant();
         _dEyebrow.IsVisible = _dEyebrow.Text.Length > 0;
-        _dTitle!.Text = series ? meta?.Title ?? TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", _episode!) : _title;
+        _dTitle!.Text = series
+            ? meta?.Title ?? cur?.Special?.Title
+              ?? (_season == 0 && _episode is int spT ? SpecialLabel(spT) : TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", _episode!))
+            : _title;
         _dSubtitle!.Text = series ? _title : "";
         _dSubtitle.IsVisible = series;
         _dMeta!.Text = MetaLine(meta, series);
@@ -412,7 +417,7 @@ public partial class PlayerPage
                 Padding = new Thickness(14, 7), StrokeThickness = on ? 0 : 1, Stroke = Color.FromArgb("#3a3d44"),
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 },
                 BackgroundColor = on ? Color.FromArgb(Accent) : Colors.Transparent,
-                Content = new Label { Text = TvL.F("media_detail.season_default", "Сезон {0}", "Season {0}", s),
+                Content = new Label { Text = SeasonName(s),
                                       TextColor = on ? Color.FromArgb("#0f1115") : Colors.White,
                                       FontFamily = "sans-serif-medium", FontSize = 13 },
             };
@@ -448,7 +453,8 @@ public partial class PlayerPage
                 : null,
             }.Where(s => !string.IsNullOrEmpty(s)));
 
-            var number = new Label { Text = (f.Episode ?? 0).ToString("00", CultureInfo.InvariantCulture),
+            bool film = f.Season == 0 && f.Special?.IsMovie == true;
+            var number = new Label { Text = film ? "▶" : (f.Episode ?? 0).ToString("00", CultureInfo.InvariantCulture),
                                      TextColor = current ? Color.FromArgb(Accent) : Colors.White,
                                      FontFamily = "sans-serif-medium", FontAttributes = FontAttributes.Bold, FontSize = 16,
                                      VerticalOptions = LayoutOptions.Center, WidthRequest = 30 };
@@ -457,7 +463,8 @@ public partial class PlayerPage
                 Spacing = 2, VerticalOptions = LayoutOptions.Center,
                 Children =
                 {
-                    new Label { Text = m?.Title ?? TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", f.Episode ?? 0),
+                    new Label { Text = m?.Title ?? f.Special?.Title
+                                       ?? (f.Season == 0 ? SpecialLabel(f.Episode ?? 0) : TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", f.Episode ?? 0)),
                                 TextColor = Colors.White, FontFamily = "sans-serif-medium", FontSize = 14,
                                 MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation },
                     new Label { Text = sub, IsVisible = sub.Length > 0, FontFamily = "sans-serif", FontSize = 12,
@@ -510,10 +517,21 @@ public partial class PlayerPage
 
     private string EpisodeName(MediaFileDto f, List<EpisodeMetaDto> metas)
     {
+        // A special or film slotted into the viewing order: "Фильм · <title>".
+        if (f.Season == 0 && f.Episode is int sp)
+        {
+            var label = SpecialLabel(sp);
+            return (MetaFor(metas, f)?.Title ?? f.Special?.Title) is { } st ? $"{label} · {st}" : label;
+        }
         var ep = TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", f.Episode ?? 0);
-        if (f.Season is int s && s != (_season ?? 1)) ep = $"{TvL.F("media_detail.season_default", "Сезон {0}", "Season {0}", s)} · {ep}";
+        if (f.Season is int s && s != (_season ?? 1)) ep = $"{SeasonName(s)} · {ep}";
         return MetaFor(metas, f)?.Title is { } t ? $"{ep} · {t}" : ep;
     }
+
+    /// <summary>"Сезон 2", or "Спешлы" for season 0.</summary>
+    private static string SeasonName(int season) => season == 0
+        ? TvL.T("media_detail.specials", "Спешлы", "Specials")
+        : TvL.F("media_detail.season_default", "Сезон {0}", "Season {0}", season);
 
     private static EpisodeMetaDto? MetaFor(List<EpisodeMetaDto> metas, MediaFileDto f) =>
         MetaFor(metas, f.Season, f.Episode ?? 0, f.AbsoluteEpisode);

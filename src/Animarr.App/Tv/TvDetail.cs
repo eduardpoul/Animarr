@@ -172,37 +172,53 @@ internal sealed class TvDetailView : FrameLayout
     {
         _episodes = new();
         if (_item is null || IsMovie) return;
+        var files = _files.Select(f => f.ToDto()).ToList();
         var meta = _item.Seasons?.FirstOrDefault(s => s.Number == _season);
-        var maxFile = _files.Where(f => (f.Season ?? 1) == _season).Select(f => f.Episode ?? 0).DefaultIfEmpty(0).Max();
-        var count = Math.Max(meta?.EpisodeCount ?? 0, maxFile);
-        for (int i = 1; i <= count; i++)
+        var numbers = SeasonLayout.Numbers(files, _season, meta?.EpisodeCount ?? 0);
+        // Specials and films slotted between this season's episodes in the
+        // viewing order, as on the web page.
+        var lastSeason = _season == SeasonLayout.LastRegularSeason(
+            _item.Seasons?.Select(s => s.Number) ?? Enumerable.Empty<int>(), files);
+        var placed = SeasonLayout.PlacedIn(files, _season, numbers.Count > 0 ? numbers[^1] : 0, lastSeason);
+        foreach (var sf in placed[0]) _episodes.Add(EpisodeCard(0, sf.Episode!.Value, sf, inline: true));
+        foreach (var n in numbers)
         {
-            var n = i;
-            var f = _files.FirstOrDefault(x => (x.Season ?? 1) == _season && x.Episode == n);
-            var ws = _watch.FirstOrDefault(w => (w.Season ?? 1) == _season && w.Episode == n);
-            var have = f?.FilePath is { Length: > 0 };
-            double frac = ws is { ProgressMs: > 0, RuntimeMs: > 0 } ? Math.Clamp((double)ws.ProgressMs!.Value / ws.RuntimeMs!.Value, 0, 1) : 0;
-            var watched = ws?.IsWatched ?? false;
-            var card = new CardItem
-            {
-                Kind = CardKind.Episode,
-                Title = _season == 0 ? TvL.F("detail.special_fmt", "Спецвыпуск {0}", "Special {0}", n) : TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", n),
-                Meta = !have ? TvL.T("episode_card.meta_missing", "Нет файла", "Not downloaded")
-                     : watched ? TvL.T("detail.watched", "Просмотрено", "Watched")
-                     : _item.Runtime is > 0 ? $"{_item.Runtime} мин" : "",
-                ImageUrl = have ? _data.EpisodeThumb(_id, _season, n) : _data.Img(_item.FanartPath, 640),
-                Badge = n.ToString("00"),
-                Corner = watched ? "✓" : null,
-                Progress = watched ? 0 : frac,
-                ProgressDone = watched,
-                Dim = !have,
-            };
-            var path = f?.FilePath;
-            var resume = ws is { IsWatched: false } ? ws.ProgressMs ?? 0 : 0;
-            if (have) card.Click = () => Play(_season, n, path, resume);
-            card.LongClick = () => _ = ToggleWatchedAsync(n, path, card);
-            _episodes.Add(card);
+            var f = files.FirstOrDefault(x => (x.Season ?? 1) == _season && x.Episode == n);
+            _episodes.Add(EpisodeCard(_season, n, f, inline: false));
+            foreach (var sf in placed[n]) _episodes.Add(EpisodeCard(0, sf.Episode!.Value, sf, inline: true));
         }
+    }
+
+    private CardItem EpisodeCard(int season, int n, MediaFileDto? f, bool inline)
+    {
+        var ws = _watch.FirstOrDefault(w => (w.Season ?? 1) == season && w.Episode == n);
+        var have = f?.FilePath is { Length: > 0 };
+        double frac = ws is { ProgressMs: > 0, RuntimeMs: > 0 } ? Math.Clamp((double)ws.ProgressMs!.Value / ws.RuntimeMs!.Value, 0, 1) : 0;
+        var watched = ws?.IsWatched ?? false;
+        var title = season != 0 ? TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", n)
+                  : f is null ? TvL.F("detail.special_fmt", "Спецвыпуск {0}", "Special {0}", n)
+                  : inline ? $"{SeasonLayout.Label(f)} · {SeasonLayout.Title(f)}"
+                  : SeasonLayout.Title(f);
+        var card = new CardItem
+        {
+            Kind = CardKind.Episode,
+            Title = title,
+            Meta = !have ? TvL.T("episode_card.meta_missing", "Нет файла", "Not downloaded")
+                 : watched ? TvL.T("detail.watched", "Просмотрено", "Watched")
+                 : season != 0 && _item!.Runtime is > 0 ? $"{_item.Runtime} мин" : "",
+            ImageUrl = have ? _data.EpisodeThumb(_id, season, n) : _data.Img(_item!.FanartPath, 640),
+            Badge = season != 0 ? n.ToString("00") : f is not null && SeasonLayout.IsFilm(f) ? "▶" : n < 1000 ? n.ToString("00") : "SP",
+            BadgeAccent = inline,
+            Corner = watched ? "✓" : null,
+            Progress = watched ? 0 : frac,
+            ProgressDone = watched,
+            Dim = !have,
+        };
+        var path = f?.FilePath;
+        var resume = ws is { IsWatched: false } ? ws.ProgressMs ?? 0 : 0;
+        if (have) card.Click = () => Play(season, n, path, resume);
+        card.LongClick = () => _ = ToggleWatchedAsync(season, n, path, card);
+        return card;
     }
 
     // ── actions ──────────────────────────────────────────────────────────────
@@ -218,7 +234,10 @@ internal sealed class TvDetailView : FrameLayout
             Play(_continue.Season, _continue.Episode, cf, _continue.Kind == "continue" ? _continue.ProgressMs ?? 0 : 0);
         else
         {
-            var f = _files.FirstOrDefault(x => !string.IsNullOrEmpty(x.FilePath));
+            // The first episode of the viewing order — not whatever file sorts
+            // first (a special).
+            var all = _files.Where(x => !string.IsNullOrEmpty(x.FilePath)).Select(x => x.ToDto()).ToList();
+            var f = Animarr.Shared.WatchOrder.OrderFiles(all).FirstOrDefault() ?? all.FirstOrDefault();
             Play(f?.Season, f?.Episode, f?.FilePath, 0);
         }
     }
@@ -235,7 +254,7 @@ internal sealed class TvDetailView : FrameLayout
         catch { }
     }
 
-    private async Task ToggleWatchedAsync(int episode, string? path, CardItem card)
+    private async Task ToggleWatchedAsync(int season, int episode, string? path, CardItem card)
     {
         if (_guid == Guid.Empty) return;
         var watched = card.Corner is not null;
@@ -245,7 +264,7 @@ internal sealed class TvDetailView : FrameLayout
         if (choice != mark) return;
         try
         {
-            await _data.Api.ToggleWatchedAsync(new Animarr.Shared.Requests.ToggleWatchedRequest(_guid, _season, episode, path, !watched));
+            await _data.Api.ToggleWatchedAsync(new Animarr.Shared.Requests.ToggleWatchedRequest(_guid, season, episode, path, !watched));
             await RefreshWatchAsync();
         }
         catch { }

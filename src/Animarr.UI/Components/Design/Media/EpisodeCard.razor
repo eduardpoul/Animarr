@@ -34,7 +34,7 @@
             {
                 <div class="d-ep__placeholder"><DIcon Name="video" Size="20" /></div>
             }
-            <div class="d-ep__num">@Number.ToString("00")</div>
+            <div class="d-ep__num">@NumberDisplay</div>
             @if (Have)
             {
                 <div class="d-ep__overlay d-ep__overlay--play"><DIcon Name="play" Size="24" /></div>
@@ -49,7 +49,7 @@
 
         <div class="d-eplist__main">
             <div class="d-eplist__top">
-                <span class="d-eplist__epnum">@L["media_detail.ep_prefix"] @Number.ToString("00")</span>
+                <span class="d-eplist__epnum">@(NumberText ?? $"{L["media_detail.ep_prefix"]} {Number:00}")</span>
                 <span class="d-eplist__title">@Title</span>
                 @if (FlagLabel is not null)
                 {
@@ -131,7 +131,7 @@ else
         }
 
         @* Big episode number sits over the thumb, top-left. *@
-        <div class="d-ep__num">@Number.ToString("00")</div>
+        <div class="d-ep__num">@NumberDisplay</div>
 
         @* TOP-RIGHT — disk-status chip. 28×28, peers with the eye below. *@
         @if (Have)
@@ -251,6 +251,12 @@ else
             : null;
 
     [Parameter] public int     Number   { get; set; }
+    /// <summary>Replaces the two-digit number on the thumb and in the list row —
+    /// a special or film slotted between episodes shows "SP 03" / "Movie"
+    /// instead of a number that would read like a regular episode.</summary>
+    [Parameter] public string? NumberText { get; set; }
+    /// <summary>A Season-0 special/film shown between regular episodes (accent stroke).</summary>
+    [Parameter] public bool    Special  { get; set; }
     [Parameter] public string  Title    { get; set; } = "";
     [Parameter] public string? ThumbUrl { get; set; }
     [Parameter] public string  Meta     { get; set; } = "";
@@ -293,6 +299,7 @@ else
         {
             var cls = Have ? "d-ep d-ep--have" : "d-ep d-ep--miss";
             if (Have && IsWatched) cls += " d-ep--watched";
+            if (Special) cls += " d-ep--special";
             if (Layout == "list")  cls += " d-ep--list";
             return cls;
         }
@@ -310,6 +317,8 @@ else
 
     private Task OnEyeClick() => OnToggleWatched.InvokeAsync();
 
+    private string NumberDisplay => NumberText ?? Number.ToString("00");
+
     // ── Render gate ───────────────────────────────────────────────────────
     // MediaDetail re-renders 4–5× while a title opens (load, episode meta,
     // similar, franchise, prefs) and on every watched toggle, and the record
@@ -320,13 +329,13 @@ else
     // needs no render; ShouldRender isn't consulted for the first render.)
     private readonly record struct RenderInputs(
         string Layout, string? Overview, string? AirDate, double? Rating, string? Resolution,
-        string? Lang, int Number, string Title, string? ThumbUrl, string Meta, bool Have,
+        string? Lang, int Number, string? NumberText, bool Special, string Title, string? ThumbUrl, string Meta, bool Have,
         string? Flag, string? FlagLabel, bool IsWatched, int ProgressPct, string UiLanguage);
 
     private RenderInputs _rendered;
 
     private RenderInputs CurrentInputs() => new(
-        Layout, Overview, AirDate, Rating, Resolution, Lang, Number, Title, ThumbUrl, Meta, Have,
+        Layout, Overview, AirDate, Rating, Resolution, Lang, Number, NumberText, Special, Title, ThumbUrl, Meta, Have,
         Flag, FlagLabel, IsWatched, ProgressPct, L.CurrentLanguage);
 
     protected override void OnInitialized() => _rendered = CurrentInputs();

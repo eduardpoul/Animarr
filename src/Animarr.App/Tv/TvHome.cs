@@ -256,7 +256,7 @@ internal sealed class TvHomeView : FrameLayout
         var list = new List<CardItem>();
         foreach (var c in _feed)
         {
-            var ep = c.Episode is int e ? (c.Season is > 0 ? $"S{c.Season} · E{e}" : TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", e)) : "";
+            var ep = c.EpisodeLabel();
             var item = new CardItem
             {
                 Kind = CardKind.Wide,
@@ -352,8 +352,7 @@ internal sealed class TvHomeView : FrameLayout
             var c = _feed[Math.Clamp(_heroIndex, 0, _feed.Length - 1)];
             var parts = new List<string>();
             if (c.Year is > 0) parts.Add(c.Year.Value.ToString());
-            if (c.Season is > 0 && c.Episode is not null) parts.Add($"S{c.Season} · E{c.Episode}");
-            else if (c.Episode is not null) parts.Add(TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", c.Episode));
+            if (c.Episode is not null) parts.Add(c.EpisodeLabel());
             if (c.Progress > 0.01) parts.Add($"{(int)Math.Round(c.Progress * 100)}%");
             return new HeroModel(c.MediaItemId, c.Title ?? "",
                 c.IsNew ? TvL.T("home.new_episode", "Новая серия", "New episode") : TvL.T("home.continue_watching", "Продолжить просмотр", "Continue watching"),

@@ -512,6 +512,9 @@ namespace Animarr.Web.Migrations
                     b.Property<DateTime?>("LastSegmentScanAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("LastSpecialsCheckAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("LastTrickplayScanAt")
                         .HasColumnType("TEXT");
 
@@ -564,6 +567,9 @@ namespace Animarr.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SeasonsJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SpecialsJson")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Status")

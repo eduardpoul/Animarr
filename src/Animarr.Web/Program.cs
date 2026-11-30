@@ -204,6 +204,7 @@ builder.Services.AddScoped<MediaFileResolver>();
 builder.Services.AddSingleton<MediaFileResolveCache>();
 builder.Services.AddScoped<EpisodeLlmResolver>();
 builder.Services.AddScoped<SeasonOffsetResolver>();
+builder.Services.AddScoped<SpecialsPlacementService>();
 builder.Services.AddScoped<ExternalTrackService>();
 // Directory listings + episode parses of the external-track sweep, reused
 // while every folder's mtime is unchanged.
@@ -265,6 +266,7 @@ builder.Services.AddHttpClient(JikanClient.ClientName, c =>
 });
 builder.Services.AddScoped<JikanClient>();
 builder.Services.AddHostedService<FillerRefreshBackgroundService>();
+builder.Services.AddHostedService<SpecialsBackgroundService>();
 
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DlnaService>());
 builder.Services.AddHttpClient();

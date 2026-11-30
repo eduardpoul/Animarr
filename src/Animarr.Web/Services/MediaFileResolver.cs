@@ -81,7 +81,7 @@ public sealed partial class MediaFileResolver
             .Where(m => ids.Contains(m.Id))
             .Select(m => new
             {
-                m.Id, m.MediaType, m.SeasonsJson, m.SeasonOffsetsJson,
+                m.Id, m.MediaType, m.SeasonsJson, m.SeasonOffsetsJson, m.SpecialsJson,
                 m.FolderId, FolderPath = m.Folder.Path, m.Folder.SingleFilePath,
             })
             .ToListAsync(ct);
@@ -127,7 +127,7 @@ public sealed partial class MediaFileResolver
             if (!string.IsNullOrEmpty(i.SingleFilePath))
             {
                 result[i.Id] = new Inputs(i.Id, i.FolderPath, i.SingleFilePath, isMovie,
-                    i.SeasonsJson, i.SeasonOffsetsJson, [], NoOverrides);
+                    i.SeasonsJson, i.SeasonOffsetsJson, null, [], NoOverrides);
                 continue;
             }
 
@@ -153,7 +153,7 @@ public sealed partial class MediaFileResolver
                 : mappings[i.Id].ToDictionary(m => m.FilePath);
 
             result[i.Id] = new Inputs(i.Id, i.FolderPath, null, isMovie,
-                i.SeasonsJson, i.SeasonOffsetsJson, effectivePatterns, overrides);
+                i.SeasonsJson, i.SeasonOffsetsJson, isMovie ? null : i.SpecialsJson, effectivePatterns, overrides);
         }
         return result;
     }
@@ -170,7 +170,7 @@ public sealed partial class MediaFileResolver
     public sealed class Inputs
     {
         internal Inputs(Guid mediaItemId, string folderPath, string? singleFilePath, bool isMovie,
-            string? seasonsJson, string? seasonOffsetsJson,
+            string? seasonsJson, string? seasonOffsetsJson, string? specialsJson,
             IReadOnlyList<RenamePattern> patterns, IReadOnlyDictionary<string, EpisodeFileMapping> overrides)
         {
             MediaItemId       = mediaItemId;
@@ -179,6 +179,7 @@ public sealed partial class MediaFileResolver
             IsMovie           = isMovie;
             SeasonsJson       = seasonsJson;
             SeasonOffsetsJson = seasonOffsetsJson;
+            SpecialsJson      = specialsJson;
             Patterns          = patterns;
             Overrides         = overrides;
         }
@@ -189,6 +190,8 @@ public sealed partial class MediaFileResolver
         internal bool IsMovie { get; }
         internal string? SeasonsJson { get; }
         internal string? SeasonOffsetsJson { get; }
+        /// <summary>MediaItem.SpecialsJson — Season-0 places in the viewing order.</summary>
+        internal string? SpecialsJson { get; }
         /// <summary>Effective rename patterns, Priority-ordered.</summary>
         internal IReadOnlyList<RenamePattern> Patterns { get; }
         internal IReadOnlyDictionary<string, EpisodeFileMapping> Overrides { get; }
@@ -202,6 +205,7 @@ public sealed partial class MediaFileResolver
                 || !string.Equals(SingleFilePath, other.SingleFilePath, StringComparison.Ordinal)
                 || !string.Equals(SeasonsJson, other.SeasonsJson, StringComparison.Ordinal)
                 || !string.Equals(SeasonOffsetsJson, other.SeasonOffsetsJson, StringComparison.Ordinal)
+                || !string.Equals(SpecialsJson, other.SpecialsJson, StringComparison.Ordinal)
                 || Patterns.Count != other.Patterns.Count
                 || Overrides.Count != other.Overrides.Count)
                 return false;
@@ -273,6 +277,10 @@ public sealed partial class MediaFileResolver
         // flat absolute-numbered disk into seasons. See AbsoluteToSeasonEpisode.
         var seasonStructure = ParseSeasonList(input.SeasonsJson);
 
+        // Season-0 places in the viewing order (specials and films between
+        // episodes). Null = never computed. See SpecialsPlacementService.
+        var specials = isMovie ? null : SpecialsData.Parse(input.SpecialsJson);
+
         // Every directory of the tree with its last-write time, each read BEFORE
         // that directory is listed — the cache's proof that the listing it holds
         // is still current (adding/removing/renaming an entry bumps the mtime of
@@ -336,6 +344,13 @@ public sealed partial class MediaFileResolver
             // Season fallback for single-season series.
             if (episode is not null && season is null && defaultToSeasonOne)
                 season = 1;
+
+            // A film released inside a series run, sitting next to the episodes
+            // with no number in its name ("… Movie … [1080p].mkv"): it is a
+            // special, so it belongs in season 0 — where SpecialsPlacementService
+            // gives it its slot and its place between episodes.
+            if (!isMovie && episode is null && SpecialFiles.IsMovieName(fileName))
+                season = 0;
 
             // Movies have no season/episode bucket — leave both null.
             if (isMovie) { season = null; episode = null; }
@@ -411,7 +426,11 @@ public sealed partial class MediaFileResolver
             if (absoluteEp is null && flatDisk && season is > 0 && episode is > 0)
                 absoluteEp = SeasonEpisodeToAbsolute(season.Value, episode.Value, seasonStructure);
 
-            results.Add(new MediaFileDto(filePath, fileName, season, episode, size, source, absoluteEp));
+            SpecialInfoDto? special = !isMovie && season == 0
+                ? SpecialInfoFor(filePath, fileName, folderPath, episode, specials, seasonOffsets)
+                : null;
+
+            results.Add(new MediaFileDto(filePath, fileName, season, episode, size, source, absoluteEp, special));
         }
 
         // Sort: by season → episode → filename so the catalog renders in a
@@ -422,6 +441,44 @@ public sealed partial class MediaFileResolver
             .ThenBy(f => f.FileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return (sorted, directories);
+    }
+
+    /// <summary>
+    /// A Season-0 file's place in the viewing order, from its SpecialsJson entry.
+    /// The place applies unless the user hid it, or — for a place found by date
+    /// rather than set by hand — specials are switched off for the title or the
+    /// file is a disc extra (NCOP, PV, …), whose disk number has nothing to do
+    /// with TMDB's specials list.
+    /// </summary>
+    private static SpecialInfoDto SpecialInfoFor(string filePath, string fileName, string folderPath, int? episode,
+        SpecialsData? specials, Dictionary<int, int> seasonOffsets)
+    {
+        var entry = episode is int e ? specials?.Find(e) : null;
+        bool isFilm = SpecialFiles.IsMovieName(fileName) || entry is { Movie: true };
+        if (entry is null) return new SpecialInfoDto(null, null, false, isFilm, TitleOff: specials?.Off == true);
+
+        bool manual = entry.Src == SpecialsData.SrcManual;
+        bool place  = entry.HasPlace && !entry.Hidden
+                   && (manual || (!specials!.Off && !SpecialFiles.IsExtra(filePath, folderPath)));
+        int? afterS = null, afterE = null;
+        if (place && !entry.Tail)
+            (afterS, afterE) = TmdbToDiskAnchor(entry.AfterS!.Value, entry.AfterE!.Value, seasonOffsets);
+        return new SpecialInfoDto(afterS, afterE, place && entry.Tail, isFilm,
+            entry.Title, entry.Src, entry.Hidden, specials!.Off);
+    }
+
+    /// <summary>Anchors computed from air dates use TMDB numbering. Where TMDB
+    /// keeps the run as one season but the disk splits it (SeasonOffsetsJson
+    /// {"3":106}), TMDB S1E110 is disk S3E4 — the episode the viewing order
+    /// actually sees. A hand-set anchor is in disk numbering already and never
+    /// carries a season-1 number past the first offset, so this leaves it be.</summary>
+    private static (int Season, int Episode) TmdbToDiskAnchor(int season, int episode, Dictionary<int, int> seasonOffsets)
+    {
+        if (season != 1 || seasonOffsets.Count == 0) return (season, episode);
+        int diskSeason = 1, offset = 0;
+        foreach (var (s, off) in seasonOffsets.OrderBy(kv => kv.Value))
+            if (off < episode && off >= offset) { diskSeason = s; offset = off; }
+        return (diskSeason, episode - offset);
     }
 
     /// <summary>Counts top-level entries in MediaItem.SeasonsJson (a JSON array

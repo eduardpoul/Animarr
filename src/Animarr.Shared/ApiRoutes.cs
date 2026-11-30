@@ -38,6 +38,10 @@ public static class ApiRoutes
     /// gaps (donghua where TMDB is one season but the disk is split). Stores
     /// MediaItem.SeasonOffsetsJson; returns the map. No-op when not applicable.</summary>
     public const string MediaResolveSeasons = "/api/media/{id}/resolve-seasons";
+    /// <summary>PUT — the user's own placement of a special / film in the
+    /// viewing order (<c>SpecialPlacementRequest</c>): watch after SxEy, at the
+    /// end, out of the order, back to automatic, or the title-wide switch.</summary>
+    public const string MediaSpecials     = "/api/media/{id}/specials";
     /// <summary>GET — per-episode thumbnail: TMDB episode still when available,
     /// else an ffmpeg frame grabbed from the local video. Lazy + cached.</summary>
     public const string MediaEpisodeThumb = "/api/media/{id}/episode-thumb";
@@ -325,6 +329,7 @@ public static class ApiRoutes
     public static string MediaFileMappingFor(Guid id)  => MediaFileMapping.Replace("{id}", id.ToString());
     public static string MediaResolveEpisodesFor(Guid id) => MediaResolveEpisodes.Replace("{id}", id.ToString());
     public static string MediaResolveSeasonsFor(Guid id) => MediaResolveSeasons.Replace("{id}", id.ToString());
+    public static string MediaSpecialsFor(Guid id)     => MediaSpecials.Replace("{id}", id.ToString());
     public static string MediaEpisodeThumbFor(Guid id) => MediaEpisodeThumb.Replace("{id}", id.ToString());
     public static string MediaEpisodesFor(Guid id)     => MediaEpisodes.Replace("{id}", id.ToString());
     public static string MediaSegmentsFor(Guid id)     => MediaSegments.Replace("{id}", id.ToString());

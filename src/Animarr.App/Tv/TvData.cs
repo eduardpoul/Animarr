@@ -79,7 +79,17 @@ internal sealed class TvData
     public sealed record ContinueItem(
         string MediaItemId, string? Title, string? PosterPath, string? FanartPath,
         int? Year, int? Season, int? Episode, double Progress, bool IsNew,
-        long? ProgressMs = null, long? RuntimeMs = null, DateTime? LastSeenAt = null);
+        long? ProgressMs = null, long? RuntimeMs = null, DateTime? LastSeenAt = null, bool IsMovie = false)
+    {
+        /// <summary>"S2 · E5", "Фильм" / "SP 03" for a special in the viewing
+        /// order, "Эпизод 5" without a season; empty for a film title.</summary>
+        public string EpisodeLabel()
+            => Episode is not int e ? ""
+             : Season == 0 ? (IsMovie ? TvL.T("episode.movie", "Фильм", "Movie")
+                                      : TvL.F("episode.special_short_fmt", "SP {0:00}", "SP {0:00}", e))
+             : Season is > 0 ? $"S{Season} · E{e}"
+             : TvL.F("detail.episode_fmt", "Эпизод {0}", "Episode {0}", e);
+    }
 
     public sealed record CalendarEvent(
         string MediaItemId, string? Title, string? PosterUrl, string? BackdropUrl,
@@ -96,7 +106,14 @@ internal sealed class TvData
         string? PosterPath, string? FanartPath, Season[]? Seasons, DateTime? LastMetadataRefreshedAt);
 
     public sealed record Season(int Number, int EpisodeCount, string? PosterPath, string? Overview);
-    public sealed record FileRow(int? Season, int? Episode, int? AbsoluteEpisode, string? FilePath);
+    public sealed record FileRow(int? Season, int? Episode, int? AbsoluteEpisode, string? FilePath,
+        string? FileName = null, Animarr.Shared.Models.SpecialInfoDto? Special = null)
+    {
+        /// <summary>The shared DTO, for the shared viewing-order helpers.</summary>
+        public Animarr.Shared.Models.MediaFileDto ToDto()
+            => new(FilePath ?? "", FileName ?? System.IO.Path.GetFileName(FilePath ?? ""), Season, Episode, 0,
+                   AbsoluteEpisode: AbsoluteEpisode, Special: Special);
+    }
 
     public static string TypeLabel(string? t) => t switch
     {

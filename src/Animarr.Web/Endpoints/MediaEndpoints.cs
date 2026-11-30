@@ -497,9 +497,11 @@ internal static class MediaEndpoints
             Guid id,
             MediaFileResolver resolver,
             SeasonOffsetResolver seasonResolver,
+            SpecialsPlacementService specials,
             MetadataService metadata,
             IDbContextFactory<AppDbContext> dbFactory,
             IUserContext userCtx,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -513,8 +515,37 @@ internal static class MediaEndpoints
                 files = await resolver.ResolveAsync(id, ct);
                 metadata.NotifyMediaItemChanged(folderId);
             }
+            // A film just downloaded into the series folder: give it its slot and
+            // its place between episodes now rather than on the next sweep.
+            try
+            {
+                if (await specials.RefreshForFilesAsync(id, files, ct))
+                    files = await resolver.ResolveAsync(id, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                loggerFactory.CreateLogger("SpecialsPlacement").LogWarning(ex, "Specials placement failed for {Id}", id);
+            }
             return Results.Ok(files);
         });
+
+        // The user's own placement of a special / film in the viewing order:
+        // watch after SxEy, at the end, out of the order, back to automatic, or
+        // the title-wide "specials in the viewing order" switch.
+        app.MapPut(ApiRoutes.MediaSpecials, async (
+            Guid id,
+            SpecialPlacementRequest req,
+            SpecialsPlacementService specials,
+            MetadataService metadata,
+            IDbContextFactory<AppDbContext> dbFactory,
+            CancellationToken ct) =>
+        {
+            if (!await specials.SetPlacementAsync(id, req, ct)) return Results.BadRequest();
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var folderId = await db.MediaItems.Where(m => m.Id == id).Select(m => (Guid?)m.FolderId).FirstOrDefaultAsync(ct);
+            if (folderId is Guid fid) metadata.NotifyMediaItemChanged(fid);
+            return Results.NoContent();
+        }).RequireAuthorization(CuratePolicy);
 
         // Tier 2 — manual (season, episode) override for one file. Upserts a
         // "manual" row the resolver overlays on top of its deterministic parse;
@@ -621,7 +652,10 @@ internal static class MediaEndpoints
                 return Results.Ok(new ContinueWatchDto(
                     Kind: "continue", Label: label, MediaItemId: id,
                     Season: resume.Season, Episode: resume.Episode, FilePath: resume.FilePath,
-                    ProgressMs: resume.ProgressMs, RuntimeMs: resume.RuntimeMs));
+                    ProgressMs: resume.ProgressMs, RuntimeMs: resume.RuntimeMs,
+                    IsMovie: resume.Season == 0 && resume.Episode is int rsp
+                             && (await resolver.ResolveAsync(id, ct))
+                                .Any(f => f.Season == 0 && f.Episode == rsp && f.Special?.IsMovie == true)));
             }
 
             var watchedAny = states.Any(w => w.IsWatched);
@@ -645,32 +679,32 @@ internal static class MediaEndpoints
             MediaFileDto[] files;
             try { files = await resolver.ResolveAsync(id, ct); }
             catch { files = Array.Empty<MediaFileDto>(); }
-            var onDisk = files
-                .Where(f => f.Episode is not null)
-                .Select(f => (Season: f.Season ?? 1, Episode: f.Episode!.Value))
+            // The viewing order: regular episodes, with specials and films that
+            // have a place slotted in between (WatchOrder). Specials without a
+            // place live on the Specials tab — never where a show starts, but
+            // still the last resort when they are all there is.
+            var order = WatchOrder.Build(files);
+            var regularFirst = order
+                .Concat(files.Where(f => !WatchOrder.InOrder(f))
+                             .Select(WatchOrder.KeyOf).OfType<(int Season, int Episode)>()
+                             .Distinct()
+                             .OrderBy(k => k.Season).ThenBy(k => k.Episode))
                 .Distinct()
-                .OrderBy(x => x.Season).ThenBy(x => x.Episode)
-                .ToList();
-
-            // Specials (season 0, a "Specials"/"OVA" folder) sort first but are
-            // not where a show starts: "first episode", the gap fallback and
-            // rewatch prefer the regular run and use S00 only when it's all
-            // there is.
-            var regularFirst = onDisk.Where(k => k.Season > 0)
-                .Concat(onDisk.Where(k => k.Season <= 0))
                 .ToList();
 
             (int Season, int Episode)? target = null;
-            if (onDisk.Count > 0)
+            if (regularFirst.Count > 0)
             {
                 if (watchedKeys.Count > 0)
                 {
-                    var maxW = watchedKeys.OrderByDescending(x => x.Season).ThenByDescending(x => x.Episode).First();
-                    // First on-disk episode after the highest watched one that's unwatched…
-                    target = onDisk
-                        .Where(k => (k.Season > maxW.Season || (k.Season == maxW.Season && k.Episode > maxW.Episode)) && !watchedKeys.Contains(k))
-                        .Select(k => ((int Season, int Episode)?)k)
-                        .FirstOrDefault();
+                    // First episode after the furthest watched one (in viewing
+                    // order) that's unwatched…
+                    var maxIdx = watchedKeys.Select(k => WatchOrder.IndexOf(order, k)).DefaultIfEmpty(-1).Max();
+                    if (maxIdx >= 0)
+                        target = order.Skip(maxIdx + 1)
+                            .Where(k => !watchedKeys.Contains(k))
+                            .Select(k => ((int Season, int Episode)?)k)
+                            .FirstOrDefault();
                     // …else the earliest unwatched gap (skipped middle episodes).
                     target ??= regularFirst
                         .Where(k => !watchedKeys.Contains(k))
@@ -688,15 +722,19 @@ internal static class MediaEndpoints
             {
                 var file = files.FirstOrDefault(f => (f.Season ?? 1) == t.Season && f.Episode == t.Episode);
                 var firstEver = watchedKeys.Count == 0;
+                var what = t.Season == 0
+                    ? (file?.Special?.IsMovie == true ? "Movie" : $"SP {t.Episode:D2}")
+                    : $"EP {t.Episode:D2}";
                 return Results.Ok(new ContinueWatchDto(
                     Kind:       firstEver ? "first" : "next",
-                    Label:      firstEver ? "Play first episode" : $"Continue · EP {t.Episode:D2}",
+                    Label:      firstEver ? "Play first episode" : $"Continue · {what}",
                     MediaItemId: id,
                     Season:     t.Season,
                     Episode:    t.Episode,
                     FilePath:   file?.FilePath,
                     ProgressMs: null,
-                    RuntimeMs:  null));
+                    RuntimeMs:  null,
+                    IsMovie:    t.Season == 0 && file?.Special?.IsMovie == true));
             }
 
             // 3) No unwatched episode on disk: rewatch if anything was watched,
@@ -829,6 +867,8 @@ internal static class MediaEndpoints
             Guid id,
             IDbContextFactory<AppDbContext> dbFactory,
             TmdbClient tmdb,
+            SpecialsPlacementService specials,
+            MetadataService metadata,
             IAppConfigService config,
             ILoggerFactory loggerFactory,
             IUserContext userCtx,
@@ -847,41 +887,21 @@ internal static class MediaEndpoints
             var lang = (await config.GetAsync(Animarr.Shared.AppConfigKeys.MetadataLanguage, ct) ?? "en")
                 .Trim().ToLowerInvariant();
 
-            // Untracked: the common path only reads. A stale refresh below still
-            // works — RemoveRange attaches the detached rows as Deleted.
-            var cached = await db.EpisodeMetadata
-                .AsNoTracking()
-                .Where(e => e.MediaItemId == id)
-                .ToListAsync(ct);
+            var (cached, refreshed) = await EpisodeMetadataStore.GetFreshAsync(
+                dbFactory, tmdb, item, lang, loggerFactory.CreateLogger("EpisodeMetadataFetcher"), ct);
 
-            // Stale when never fetched, written by an older fetch-logic version,
-            // fetched in a different language, or the title was re-identified/
-            // -localized after these rows were written.
-            bool stale = cached.Count == 0
-                || cached.Any(e => e.Version != EpisodeMetadataFetcher.CurrentVersion)
-                || cached.Any(e => !string.Equals(e.Language, lang, StringComparison.OrdinalIgnoreCase))
-                || (item.LastMetadataRefreshedAt is DateTime t && cached.Max(e => e.FetchedAtUtc) < t);
-
-            if (stale)
+            // Fresh air dates (specials included) can move specials and films in
+            // the viewing order: re-place them now, and tell an open page.
+            if (refreshed)
             {
-                var fresh = await EpisodeMetadataFetcher.FetchAsync(tmdb, item, lang, ct,
-                    loggerFactory.CreateLogger("EpisodeMetadataFetcher"));
-
-                // Only replace the cache when TMDB actually returned something —
-                // a transient outage must not wipe good cached rows. Delete the
-                // old rows in a separate SaveChanges before inserting: on SQLite,
-                // a delete+insert sharing the (item, season, episode) unique key
-                // in one batch can trip the index.
-                if (fresh.Count > 0)
+                try
                 {
-                    if (cached.Count > 0)
-                    {
-                        db.EpisodeMetadata.RemoveRange(cached);
-                        await db.SaveChangesAsync(ct);
-                    }
-                    db.EpisodeMetadata.AddRange(fresh);
-                    await db.SaveChangesAsync(ct);
-                    cached = fresh;
+                    if (await specials.RecomputeAsync(id, ct))
+                        metadata.NotifyMediaItemChanged(item.FolderId);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    loggerFactory.CreateLogger("SpecialsPlacement").LogWarning(ex, "Specials placement failed for {Id}", id);
                 }
             }
 

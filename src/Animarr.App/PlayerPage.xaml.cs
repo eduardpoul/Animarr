@@ -1840,15 +1840,33 @@ public partial class PlayerPage : ContentPage
         return _episodes;
     }
 
-    /// <summary>The episode <paramref name="delta"/> steps from the current
-    /// one; null at either end (or for a film).</summary>
+    /// <summary>The episode one step (<paramref name="delta"/> = ±1) from the
+    /// current one in the viewing order (<see cref="WatchOrder"/>) — specials and
+    /// films slotted between episodes included; null at either end (or for a
+    /// film). Files without an episode number keep stepping by file order.</summary>
     private async Task<MediaFileDto?> AdjacentAsync(int delta)
     {
         var eps = await GetEpisodesAsync();
-        int i = eps.FindIndex(f => string.Equals(f.FilePath, _filePath, StringComparison.OrdinalIgnoreCase));
-        if (i < 0) i = eps.FindIndex(f => f.Season == _season && f.Episode == _episode);
-        int j = i + delta;
-        return i < 0 || j < 0 || j >= eps.Count ? null : eps[j];
+        var cur = eps.FirstOrDefault(f => string.Equals(f.FilePath, _filePath, StringComparison.OrdinalIgnoreCase));
+        int? season = cur is not null ? cur.Season : _season;
+        int? episode = cur is not null ? cur.Episode : _episode;
+        if (episode is null)
+        {
+            int i = cur is null ? -1 : eps.IndexOf(cur);
+            int j = i + delta;
+            return i < 0 || j < 0 || j >= eps.Count || eps[j].Episode is not null ? null : eps[j];
+        }
+        var key = delta > 0 ? WatchOrder.Next(eps, season, episode) : WatchOrder.Previous(eps, season, episode);
+        return key is { } k ? eps.FirstOrDefault(f => (f.Season ?? 1) == k.Season && f.Episode == k.Episode) : null;
+    }
+
+    /// <summary>"Фильм" for a film inside the series, "SP 03" for a special.</summary>
+    private string SpecialLabel(int episode)
+    {
+        var film = _episodes?.Any(f => f.Season == 0 && f.Episode == episode && f.Special?.IsMovie == true) == true;
+        return film
+            ? TvL.T("episode.movie", "Фильм", "Movie")
+            : TvL.F("episode.special_short_fmt", "SP {0:00}", "SP {0:00}", episode);
     }
 
     private async void GoAdjacentEpisode(int delta)
@@ -2025,8 +2043,14 @@ public partial class PlayerPage : ContentPage
         _nextEpisode = next;
         _prevEpisode = prev;
         UpNextName.Text = next is null ? ""
+            : next.Season == 0 && next.Episode is { } sp ? SpecialLabel(sp)
             : next.Episode is { } n ? (next.Season is { } s && s != _season ? $"Сезон {s} · Серия {n}" : $"Серия {n}")
             : System.IO.Path.GetFileNameWithoutExtension(FileName(next.FilePath));
+        // A film TMDB has no title for still has one (AniList / release name).
+        if (next is { Season: 0, Special.Title: { Length: > 0 } spTitle } && file == _filePath)
+            UpNextName.Text += $" · {spTitle}";
+        // The kicker over the title: "Фильм" once the list says so.
+        if (_season == 0 && file == _filePath) EyebrowLabel.Text = Eyebrow(_season, _episode);
         // The episode's name (TMDB metadata, cached on the server) when known.
         if (next is { Episode: int ep } && await EpisodeTitleAsync(next.Season, ep, next.AbsoluteEpisode) is { } title
             && file == _filePath && _nextEpisode == next)
@@ -2350,10 +2374,12 @@ public partial class PlayerPage : ContentPage
 
     /// <summary>The line over the title, as the web player's kicker:
     /// "СЕЙЧАС ИГРАЕТ · S1 · ЭП. 5" (just the first part for a movie).</summary>
-    private static string Eyebrow(int? season, int? episode)
+    private string Eyebrow(int? season, int? episode)
     {
         var bits = new List<string> { TvL.T("media_detail.now_playing", "Сейчас играет", "Now playing") };
-        if (episode is not null)
+        if (season == 0 && episode is int sp)
+            bits.Add(SpecialLabel(sp));
+        else if (episode is not null)
         {
             bits.Add($"S{season ?? 1}");
             bits.Add(TvL.F("common.episode_short_fmt", "Эп. {0}", "Ep {0}", episode));

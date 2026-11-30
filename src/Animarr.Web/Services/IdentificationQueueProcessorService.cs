@@ -413,6 +413,23 @@ public class IdentificationQueueProcessorService(
                 Log($"[LLM] Episode mapping error: {epEx.Message}");
             }
 
+            // Step 4b: specials and films in their place in the viewing order,
+            // from the specials' air dates the metadata warm just stored.
+            // Best-effort; the background sweep retries anything missed.
+            try
+            {
+                if (itemId is Guid spid)
+                {
+                    var specials = scope.ServiceProvider.GetRequiredService<SpecialsPlacementService>();
+                    if (await specials.RecomputeAsync(spid, ct))
+                        Log("[Specials] Placed specials in the viewing order.");
+                }
+            }
+            catch (Exception spEx)
+            {
+                logger.LogWarning(spEx, "Specials placement failed for folder {FolderId} — continuing.", job.FolderId);
+            }
+
             // Step 5: per-season absolute offsets (donghua where TMDB lists the
             // whole run as one season but the disk is split). Deterministic +
             // keyless + self-no-op when not applicable, so it runs always. Best-

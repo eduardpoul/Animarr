@@ -19,7 +19,8 @@ public record ContinueAction(
     string IconName,
     bool   IsResume,
     int?   SeasonHint,
-    int?   EpisodeHint)
+    int?   EpisodeHint,
+    bool   IsMovieHint = false)
 {
     /// <summary>Bridge from the API's ContinueWatchDto into the hero's parameter shape.</summary>
     public static ContinueAction FromDto(Animarr.Shared.Models.ContinueWatchDto dto) => new(
@@ -28,5 +29,6 @@ public record ContinueAction(
         IconName:     dto.Kind == "continue" ? "play" : (dto.Kind == "rewatch" ? "refresh" : "play"),
         IsResume:     dto.Kind == "continue",
         SeasonHint:   dto.Season,
-        EpisodeHint:  dto.Episode);
+        EpisodeHint:  dto.Episode,
+        IsMovieHint:  dto.IsMovie);
 }

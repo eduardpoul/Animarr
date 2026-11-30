@@ -505,6 +505,15 @@
 }
 .md-unmatched__num { width: 64px; }
 
+/* Specials tab: where each special / film sits in the viewing order. */
+.md-specials-order__place {
+    flex: 0 0 auto;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text-dim);
+    white-space: nowrap;
+}
+
 /* ── Phone ─────────────────────────────────────────────────── */
 @media (max-width: 639px) {
     .md-layout { gap: 20px; margin-bottom: 24px; }

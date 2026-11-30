@@ -39,8 +39,15 @@
 
             <div class="d-chero__meta">
                 @if (item.Year is not null) { <span>@item.Year</span> }
-                @if (item.Season is not null) { <span>@($"S{item.Season:D2}")</span> }
-                @if (item.Episode is not null) { <span>@($"E{item.Episode:D2}")</span> }
+                @if (item.Season == 0 && item.Episode is int spEp)
+                {
+                    <span>@(item.IsMovie ? L["episode.movie"] : L.Get("episode.special_short_fmt", spEp))</span>
+                }
+                else
+                {
+                    @if (item.Season is not null) { <span>@($"S{item.Season:D2}")</span> }
+                    @if (item.Episode is not null) { <span>@($"E{item.Episode:D2}")</span> }
+                }
                 @* New / next-up items carry no progress (0%) — hide the badge so
                    the hero doesn't read "0%" on a freshly-landed episode. *@
                 @if (item.Progress > 0) { <span class="d-chero__meta-pct">@($"{item.Progress:P0}")</span> }

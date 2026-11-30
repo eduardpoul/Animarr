@@ -37,7 +37,9 @@ public sealed record ContinueWatchDto(
     int?   Episode,
     string? FilePath,
     long?  ProgressMs,
-    long?  RuntimeMs);
+    long?  RuntimeMs,
+    /// <summary>Season-0 target only: a film inside the series ("Continue · Movie").</summary>
+    bool   IsMovie = false);
 
 /// <summary>
 /// Continue-watching row enriched with poster + title metadata so the v5
@@ -62,4 +64,7 @@ public sealed record ContinueWatchItemDto(
     /// a fresh episode landed (the next-up episode is the on-disk finale with
     /// everything before it watched). Drives the hero's "New episode" eyebrow.
     /// Always false for the in-progress continue-watching feed.</summary>
-    bool    IsNew = false);
+    bool    IsNew = false,
+    /// <summary>Season-0 rows only: the special is a film inside the series
+    /// (labelled "Movie" rather than "S00E24").</summary>
+    bool    IsMovie = false);

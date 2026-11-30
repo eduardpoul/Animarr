@@ -15,8 +15,9 @@ internal static class EpisodeMetadataFetcher
     /// changes so already-cached rows (stamped with an older version) are
     /// treated as stale by the endpoint and re-pulled on next view — no
     /// re-identify / language toggle needed. v2 added the English per-field
-    /// fallback for episode name/overview.</summary>
-    public const int CurrentVersion = 2;
+    /// fallback for episode name/overview; v3 added the specials (season 0), which
+    /// place specials and films in the viewing order by their air dates.</summary>
+    public const int CurrentVersion = 3;
 
 
     /// <summary>Fetch every season's episodes for <paramref name="item"/> from
@@ -43,7 +44,14 @@ internal static class EpisodeMetadataFetcher
         // shouldn't trigger a redundant second fetch of the same season.
         var needsEnglish   = !lang.StartsWith("en", StringComparison.OrdinalIgnoreCase);
 
-        foreach (var seasonNumber in ParseSeasonNumbers(item.SeasonsJson))
+        // Season 0 (TMDB's specials) is never in SeasonsJson, but its air dates
+        // and runtimes are what places specials and films between episodes —
+        // see SpecialsPlacementService. A title without specials just 404s it.
+        var seasonNumbers = ParseSeasonNumbers(item.SeasonsJson);
+        if (seasonNumbers.Length > 0 && !seasonNumbers.Contains(0))
+            seasonNumbers = [0, .. seasonNumbers];
+
+        foreach (var seasonNumber in seasonNumbers)
         {
             TmdbSeasonDetail? detail;
             try { detail = await tmdb.GetSeasonDetailAsync(tmdbId, seasonNumber, language: lang, ct: ct); }

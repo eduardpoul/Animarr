@@ -163,6 +163,10 @@
     /// to the server-supplied English Label for any unmapped Kind.</summary>
     private string ContinueLabel(ContinueAction c) => c.Kind switch
     {
+        // A special / film slotted into the viewing order (season 0).
+        "continue" or "next" when c.SeasonHint == 0 && c.EpisodeHint is int sp
+            => L.Get("continue.continue_special_fmt",
+                     c.IsMovieHint ? L["episode.movie"] : L.Get("episode.special_short_fmt", sp)),
         "continue" or "next" when c.EpisodeHint is int ep => L.Get("continue.continue_ep_fmt", ep.ToString("D2")),
         "continue"                                        => L["continue.resume"],
         "first" when c.EpisodeHint is int                 => L["continue.play_first_episode"],

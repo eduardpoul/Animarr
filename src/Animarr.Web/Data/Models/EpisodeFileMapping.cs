@@ -51,4 +51,8 @@ public static class MappingSource
 {
     public const string Manual = "manual";
     public const string Llm    = "llm";
+    /// <summary>A film/special file placed on its Season-0 slot by
+    /// SpecialsPlacementService (TMDB runtime / AniList release date). Ranks
+    /// with "llm": manual still wins, re-runs may rewrite it.</summary>
+    public const string Auto   = "auto";
 }

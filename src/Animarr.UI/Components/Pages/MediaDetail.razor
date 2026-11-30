@@ -186,6 +186,17 @@ else
                         var maxFileEp = _maxEpisodeBySeason.TryGetValue(_activeSeason, out var maxEp) ? maxEp : 0;
                         var loopEpCount = Math.Max(active?.EpisodeCount ?? 0, maxFileEp);
                         if (loopEpCount == 0) loopEpCount = 1;
+                        // Specials: TMDB's list plus whatever is on disk — numbered
+                        // by TMDB, with films TMDB doesn't list on slots >= 1000, so
+                        // never a 1..N run.
+                        var epNumbers = _activeSeason == 0
+                            ? SpecialNumbers()
+                            : Enumerable.Range(1, loopEpCount).ToList();
+                        if (_activeSeason == 0) loopEpCount = Math.Max(1, epNumbers.Count);
+                        // The last regular season — where "at the end" films go.
+                        var lastRegularSeason = Math.Max(
+                            hasSeasonMeta ? item.Seasons.Where(x => x.Number > 0).Select(x => x.Number).DefaultIfEmpty(0).Max() : 0,
+                            fileSeasons.Where(x => x > 0).DefaultIfEmpty(0).Max());
                         // Per-season poster URL (used as the per-episode thumb fallback
                         // so the grid isn't a wall of placeholder DIcons). Cache-buster
                         // ticks come from Item.LastMetadataRefreshedAt — rescans
@@ -199,7 +210,7 @@ else
                         // Modes design. Counts over the active season's 1..loopEpCount.
                         var epsWatched = 0;
                         var epsOnDisk  = 0;
-                        for (int si = 1; si <= loopEpCount; si++)
+                        foreach (var si in epNumbers)
                         {
                             if (_fileByEpisode.ContainsKey((_activeSeason, si))) epsOnDisk++;
                             if (_watchedEpisodes.Contains((_activeSeason, si))) epsWatched++;
@@ -266,7 +277,11 @@ else
 
                     @{ var didMarkAutofocusEp = false; }
                     <div class="@(_episodeView == "list" ? "md-episode-rows" : "md-episode-grid")">
-                        @for (int i = 1; i <= loopEpCount; i++)
+                        @if (_activeSeason > 0)
+                        {
+                            @foreach (var sf in SpecialsBefore(_activeSeason)) { @SpecialCard(sf) }
+                        }
+                        @foreach (var i in epNumbers)
                         {
                             var ep        = i;
                             var epFile    = _fileByEpisode.GetValueOrDefault((_activeSeason, ep));
@@ -286,7 +301,7 @@ else
                             var epTitle   = !string.IsNullOrWhiteSpace(epDto?.Title)
                                 ? epDto!.Title!
                                 : _activeSeason == 0
-                                    ? $"Special {ep}"
+                                    ? SpecialTitle(epFile, ep)
                                     : absEpNum is int absEp
                                         ? $"Episode {ep} · TMDB #{absEp}"
                                         : $"Episode {ep}";
@@ -306,6 +321,9 @@ else
                             var epMeta    = hasFile
                                 ? (epRuntime is > 0 ? $"{epRuntime}m" : "")
                                 : L["episode_card.meta_missing"];
+                            // Specials tab: where each special sits in the viewing order.
+                            if (_activeSeason == 0 && epFile?.Special is { } spInfo)
+                                epMeta = string.Join(" · ", new[] { epMeta, PlaceText(spInfo) }.Where(x => !string.IsNullOrEmpty(x)));
                             // Filler/recap marker (Jikan, MAL-entry numbering): match by
                             // the file's absolute number first — long-runners and
                             // offset donghua — else by the plain episode number, but
@@ -313,14 +331,16 @@ else
                             // not tag S2E5).
                             var isFiller = _fillerSet.Count > 0
                                 && (absEpNum is int fAbs ? _fillerSet.Contains(fAbs)
-                                                         : _activeSeason <= 1 && _fillerSet.Contains(ep));
+                                                         : _activeSeason == 1 && _fillerSet.Contains(ep));
                             var isRecap  = !isFiller && _recapSet.Count > 0
                                 && (absEpNum is int rAbs ? _recapSet.Contains(rAbs)
-                                                         : _activeSeason <= 1 && _recapSet.Contains(ep));
+                                                         : _activeSeason == 1 && _recapSet.Contains(ep));
                             var epFlag   = isFiller ? "filler" : isRecap ? "recap" : null;
+                            var isSpecialFilm = _activeSeason == 0 && (epFile?.Special?.IsMovie == true || epDto?.RuntimeMin >= 60);
                             // Canon-only marathon mode: flagged episodes drop out of the
-                            // grid entirely while the toggle is on.
-                            if (_hideFillers && epFlag is not null) { continue; }
+                            // grid entirely while the toggle is on (the specials that
+                            // follow them stay).
+                            var hiddenAsFiller = _hideFillers && epFlag is not null;
 
                             @* On TV the card itself MUST be focusable — without it, the
                                D-pad has nothing to land on inside the episode grid and
@@ -333,6 +353,8 @@ else
                                still render but tabindex=-1 so the remote skips over
                                them — matches the visual --miss dim. *@
                             var epHandlers = HandlersFor(_activeSeason, ep);
+                            @if (!hiddenAsFiller)
+                            {
                             <div class="md-episode-card tv-focus"
                                  tabindex="@(hasFile ? "0" : "-1")"
                                  role="button"
@@ -342,6 +364,7 @@ else
                                  @onclick="@epHandlers.Play"
                                  @onkeydown="@epHandlers.Key">
                                 <EpisodeCard Number="ep"
+                                             NumberText="@(isSpecialFilm || ep >= 1000 ? SpecialLabel(ep) : null)"
                                              Layout="@(_episodeView == "list" ? "list" : "card")"
                                              Title="@epTitle"
                                              Overview="@epDto?.Overview"
@@ -357,9 +380,27 @@ else
                                              WatchStateDto="@watchDto"
                                              OnToggleWatched="@epHandlers.ToggleWatched" />
                             </div>
+                            }
+                            @if (_activeSeason > 0)
+                            {
+                                @foreach (var sf in SpecialsAfter(_activeSeason, ep)) { @SpecialCard(sf) }
+                            }
+                        }
+                        @if (_activeSeason > 0)
+                        {
+                            @foreach (var sf in SpecialsBeyond(_activeSeason, epNumbers.LastOrDefault())) { @SpecialCard(sf) }
+                            @if (_activeSeason == lastRegularSeason)
+                            {
+                                @foreach (var sf in _tailSpecials) { @SpecialCard(sf) }
+                            }
                         }
                     </div>
                 </section>
+
+                @if (CanCurate && _activeSeason == 0 && _files.Any(f => f.Season == 0))
+                {
+                    @SpecialsOrderPanel()
+                }
             }
             else if (isMovieLike)
             {
@@ -409,7 +450,7 @@ else
                             <div class="md-unmatched__row">
                                 <span class="md-unmatched__name" title="@path">@f.FileName</span>
                                 <label class="md-unmatched__field">S
-                                    <input type="number" min="1" class="fs-input md-unmatched__num"
+                                    <input type="number" min="0" class="fs-input md-unmatched__num"
                                            value="@EditSeason(path, f)"
                                            @onchange="@(e => SetEditSeason(path, e.Value?.ToString()))" />
                                 </label>
@@ -601,7 +642,8 @@ else
     private void SetEditSeason(string path, string? raw)
     {
         var cur = _edit.TryGetValue(path, out var e) ? e : default;
-        _edit[path] = (ParseNum(raw), cur.Episode);
+        // Season 0 = Specials (a film or special inside the series).
+        _edit[path] = (int.TryParse(raw, out var n) && n >= 0 ? n : null, cur.Episode);
     }
 
     private void SetEditEpisode(string path, string? raw)
@@ -860,6 +902,14 @@ else
             var meta = await Api.GetEpisodeMetadataAsync(id);
             if (id != Id) return;
             _episodeMeta = meta.ToDictionary(m => (m.Season, m.Episode));
+            // Fetching fresh metadata (specials' air dates) re-places specials
+            // and films server-side: pick their new places up.
+            if (_files.Any(f => f.Season == 0))
+            {
+                var files = await Api.GetMediaFilesAsync(id);
+                if (id != Id) return;
+                _files = files;
+            }
             await InvokeAsync(StateHasChanged);
         }
         catch { /* keep the "Episode N" fallbacks */ }
@@ -913,6 +963,11 @@ else
     private Dictionary<int, int> _maxEpisodeBySeason = new();
     /// <summary>Effective seasons of files with a season or episode, ascending.</summary>
     private int[] _fileSeasons = Array.Empty<int>();
+    /// <summary>On-disk specials/films in the viewing order, keyed by the
+    /// regular (season, episode) they follow; <see cref="_tailSpecials"/> come
+    /// after the last episode of the run.</summary>
+    private Dictionary<(int Season, int Episode), List<MediaFileDto>> _specialsAfter = new();
+    private List<MediaFileDto> _tailSpecials = new();
 
     private bool _watchLookupDirty = true;
     /// <summary>(season, episode) → first matching watch row (FirstOrDefault
@@ -948,6 +1003,26 @@ else
             }
             var onDisk = new Dictionary<int, int>();
             foreach (var (s, _) in byEp.Keys) onDisk[s] = onDisk.GetValueOrDefault(s) + 1;
+
+            // Specials and films with a place in the viewing order, by the
+            // regular episode they follow (or at the very end).
+            var after = new Dictionary<(int, int), List<MediaFileDto>>();
+            var tail  = new List<MediaFileDto>();
+            var seenSpecial = new HashSet<int>();
+            foreach (var f in _files.Where(f => f.Season == 0 && f.Episode is not null && f.Special is { InOrder: true })
+                                    .OrderBy(f => f.Episode))
+            {
+                if (!seenSpecial.Add(f.Episode!.Value)) continue;
+                if (f.Special!.AtEnd) tail.Add(f);
+                else
+                {
+                    var anchor = (f.Special.AfterSeason!.Value, f.Special.AfterEpisode!.Value);
+                    if (!after.TryGetValue(anchor, out var list)) after[anchor] = list = new();
+                    list.Add(f);
+                }
+            }
+            _specialsAfter = after;
+            _tailSpecials  = tail;
 
             _fileByEpisode          = byEp;
             _fileCountBySeason      = count;
@@ -1054,7 +1129,7 @@ else
             var f = _files.FirstOrDefault(x => (x.Season ?? 1) == s && x.Episode == ep);
             path = f?.FilePath;
         }
-        path ??= _files.FirstOrDefault()?.FilePath;
+        path ??= (WatchOrder.OrderFiles(_files).FirstOrDefault() ?? _files.FirstOrDefault())?.FilePath;
         if (path is null) return;
         await PlayPathAsync(path, _continue.Season, _continue.Episode);
     }
@@ -1240,8 +1315,12 @@ else
                 if (_item is not null)
                 {
                     var titleParts = new List<string>();
-                    if (_playerSeason is > 0) titleParts.Add($"S{_playerSeason:D2}");
-                    if (_playerEpisode is > 0) titleParts.Add($"E{_playerEpisode:D2}");
+                    if (_playerSeason == 0 && _playerEpisode is int spEp) titleParts.Add(SpecialLabel(spEp));
+                    else
+                    {
+                        if (_playerSeason is > 0) titleParts.Add($"S{_playerSeason:D2}");
+                        if (_playerEpisode is > 0) titleParts.Add($"E{_playerEpisode:D2}");
+                    }
                     var episodeLabel = string.Join(' ', titleParts);
                     var title = string.IsNullOrEmpty(episodeLabel)
                         ? _item.Title
@@ -1266,16 +1345,24 @@ else
                     if (nextEp is { } ne)
                     {
                         var neBits = new List<string>();
-                        if (ne.Season > 0) neBits.Add($"S{ne.Season}");
-                        neBits.Add(L.Get("common.episode_short_fmt", ne.Episode));
+                        if (ne.Season == 0) neBits.Add(SpecialLabel(ne.Episode));
+                        else
+                        {
+                            if (ne.Season > 0) neBits.Add($"S{ne.Season}");
+                            neBits.Add(L.Get("common.episode_short_fmt", ne.Episode));
+                        }
                         upNextName = string.Join(" · ", neBits);
                     }
                     // HUD-specific kicker. Design (§T-03 in 04-tv.html) shows
                     // "Now playing · S1 · EP 5" — no zero-pad, space before
                     // the episode number. Plain "Now playing" for movies.
                     var hudKickerBits = new List<string> { L["media_detail.now_playing"] };
-                    if (_playerSeason is > 0)  hudKickerBits.Add($"S{_playerSeason}");
-                    if (_playerEpisode is > 0) hudKickerBits.Add(L.Get("common.episode_short_fmt", _playerEpisode));
+                    if (_playerSeason == 0 && _playerEpisode is int kEp) hudKickerBits.Add(SpecialLabel(kEp));
+                    else
+                    {
+                        if (_playerSeason is > 0)  hudKickerBits.Add($"S{_playerSeason}");
+                        if (_playerEpisode is > 0) hudKickerBits.Add(L.Get("common.episode_short_fmt", _playerEpisode));
+                    }
                     var hudKicker = string.Join(" · ", hudKickerBits);
 
                     // Skip-intro/credits times for the player. Best-effort: null →
@@ -1413,44 +1500,244 @@ else
         return PlayEpisodeAsync(n.Season, n.Episode);
     }
 
-    /// <summary>Nearest on-disk episode AFTER (season, episode), ordered by
-    /// (season, episode) so it rolls into the next season's first file. Null when
-    /// the current item is a movie (episode == null) or this is the last file.
-    /// A file's null season counts as season 1 to match the episode grid.</summary>
+    /// <summary>The on-disk episode watched right after (season, episode) in
+    /// the viewing order (<see cref="WatchOrder"/>): rolls into the next season,
+    /// and passes through specials and films slotted between episodes. Null for
+    /// a movie (episode == null) or at the end.</summary>
     private (int Season, int Episode)? NextEpisodeOnDisk(int? season, int? episode)
-    {
-        if (episode is null) return null;
-        var curS = season ?? 1;
-        var curE = episode.Value;
         // When fillers are hidden for this title, the auto-advance / Next action
         // jumps over filler+recap episodes to the next canon one — otherwise the
         // "hide" is cosmetic and playback still lands you on a filler. If only
         // fillers remain ahead, there's no next (overlay stays hidden).
-        return _files
-            .Where(f => f.Episode is not null)
-            .Select(f => (Season: f.Season ?? 1, Episode: f.Episode!.Value))
-            .Where(x => x.Season > curS || (x.Season == curS && x.Episode > curE))
-            .Where(x => !_hideFillers || !IsFlaggedEpisode(x.Season, x.Episode))
-            .OrderBy(x => x.Season).ThenBy(x => x.Episode)
-            .Select(x => ((int Season, int Episode)?)x)
-            .FirstOrDefault();
+        => WatchOrder.Next(_files, season, episode,
+            _hideFillers ? k => IsFlaggedEpisode(k.Season, k.Episode) : null);
+
+    /// <summary>The on-disk episode watched right before (season, episode).
+    /// Mirror of <see cref="NextEpisodeOnDisk"/> for the Prev action.</summary>
+    private (int Season, int Episode)? PrevEpisodeOnDisk(int? season, int? episode)
+        => WatchOrder.Previous(_files, season, episode);
+
+    // ─── Specials & films in the viewing order ────────────────────────────
+
+    /// <summary>Season-0 numbers the Specials tab shows: TMDB's specials list
+    /// plus every special on disk (films TMDB doesn't list sit on slots ≥ 1000).</summary>
+    private List<int> SpecialNumbers()
+    {
+        EnsureEpisodeLookups();
+        return _episodeMeta.Keys.Where(k => k.Season == 0 && k.Episode > 0).Select(k => k.Episode)
+            .Concat(_fileByEpisode.Keys.Where(k => k.Season == 0 && k.Episode > 0).Select(k => k.Episode))
+            .Distinct()
+            .Order()
+            .ToList();
     }
 
-    /// <summary>Nearest on-disk episode BEFORE (season, episode). Mirror of
-    /// <see cref="NextEpisodeOnDisk"/> for the Prev action.</summary>
-    private (int Season, int Episode)? PrevEpisodeOnDisk(int? season, int? episode)
+    private IEnumerable<MediaFileDto> SpecialsAfter(int season, int episode)
+        => _specialsAfter.TryGetValue((season, episode), out var list) ? list : Enumerable.Empty<MediaFileDto>();
+
+    /// <summary>Specials placed ahead of the season's first episode (a prequel
+    /// special aired before episode 1).</summary>
+    private IEnumerable<MediaFileDto> SpecialsBefore(int season)
+        => _specialsAfter.Where(kv => kv.Key.Season == season && kv.Key.Episode < 1)
+                         .OrderBy(kv => kv.Key.Episode).SelectMany(kv => kv.Value);
+
+    /// <summary>Specials anchored past the season's last card (the anchor
+    /// episode is beyond what the grid lists).</summary>
+    private IEnumerable<MediaFileDto> SpecialsBeyond(int season, int lastEpisode)
+        => _specialsAfter.Where(kv => kv.Key.Season == season && kv.Key.Episode > lastEpisode)
+                         .OrderBy(kv => kv.Key.Episode).SelectMany(kv => kv.Value);
+
+    /// <summary>"Movie" for a film, "SP 03" for a numbered special.</summary>
+    private string SpecialLabel(int episode)
     {
-        if (episode is null) return null;
-        var curS = season ?? 1;
-        var curE = episode.Value;
-        return _files
-            .Where(f => f.Episode is not null)
-            .Select(f => (Season: f.Season ?? 1, Episode: f.Episode!.Value))
-            .Where(x => x.Season < curS || (x.Season == curS && x.Episode < curE))
-            .OrderByDescending(x => x.Season).ThenByDescending(x => x.Episode)
-            .Select(x => ((int Season, int Episode)?)x)
-            .FirstOrDefault();
+        EnsureEpisodeLookups();
+        var file = _fileByEpisode.GetValueOrDefault((0, episode));
+        var film = file?.Special?.IsMovie == true
+                || _episodeMeta.GetValueOrDefault((0, episode))?.RuntimeMin >= 60;
+        if (film) return L["episode.movie"];
+        return episode < 1000 ? L.Get("episode.special_short_fmt", episode) : L["episode.special"];
     }
+
+    /// <summary>Title of a special: TMDB's, else AniList's (films TMDB doesn't
+    /// list), else the release name without its [group]/[quality] tags.</summary>
+    private string SpecialTitle(MediaFileDto? file, int episode)
+    {
+        if (_episodeMeta.GetValueOrDefault((0, episode))?.Title is { Length: > 0 } t) return t;
+        if (file?.Special?.Title is { Length: > 0 } st) return st;
+        if (file is not null && file.Special?.IsMovie == true) return CleanFileTitle(file.FileName);
+        return episode < 1000 ? $"Special {episode}" : L["episode.special"];
+    }
+
+    private static string CleanFileTitle(string fileName)
+    {
+        var stem = System.IO.Path.GetFileNameWithoutExtension(fileName);
+        stem = System.Text.RegularExpressions.Regex.Replace(stem, @"\[[^\]]*\]|\([^)]*\)", " ");
+        stem = System.Text.RegularExpressions.Regex.Replace(stem, @"\s+", " ").Trim(' ', '-', '.', '_');
+        return stem.Length > 0 ? stem : fileName;
+    }
+
+    /// <summary>Where a special sits in the viewing order, for the Specials tab.</summary>
+    private string PlaceText(SpecialInfoDto? sp)
+    {
+        if (sp is null) return "";
+        if (sp.AtEnd) return L["media_detail.special_at_end"];
+        if (sp.AfterSeason is int s && sp.AfterEpisode is int e)
+            return e < 1 ? L.Get("media_detail.special_before_fmt", s) : L.Get("media_detail.special_after_fmt", s, e);
+        return L["media_detail.special_not_in_order"];
+    }
+
+    /// <summary>A special or film card inside a regular season's grid, right
+    /// after the episode it follows in the viewing order.</summary>
+    private RenderFragment SpecialCard(MediaFileDto f) => __builder =>
+    {
+        var ep       = f.Episode!.Value;
+        var meta     = _episodeMeta.GetValueOrDefault((0, ep));
+        var title    = SpecialTitle(f, ep);
+        var handlers = HandlersFor(0, ep);
+        var watch    = _watchByEpisode.GetValueOrDefault((0, ep));
+        var isFilm   = f.Special?.IsMovie == true || meta?.RuntimeMin >= 60;
+        var runtime  = meta?.RuntimeMin is > 0 ? $"{meta.RuntimeMin}m" : "";
+        <div class="md-episode-card md-episode-card--special tv-focus"
+             tabindex="0"
+             role="button"
+             aria-label="@title"
+             @onclick="@handlers.Play"
+             @onkeydown="@handlers.Key">
+            <EpisodeCard Number="ep"
+                         NumberText="@SpecialLabel(ep)"
+                         Special="true"
+                         Layout="@(_episodeView == "list" ? "list" : "card")"
+                         Title="@title"
+                         Overview="@meta?.Overview"
+                         AirDate="@meta?.AirDate"
+                         Rating="@meta?.Rating"
+                         Resolution="@ResolutionFor(f.FileName)"
+                         Lang="@(UserCtx.Preferences?.Language)"
+                         ThumbUrl="@Animarr.UI.Services.MediaUrl.EpisodeThumb(Id, 0, ep)"
+                         Meta="@runtime"
+                         Have="true"
+                         Flag="@(isFilm ? "movie" : "special")"
+                         FlagLabel="@(isFilm ? L["episode.movie"] : L["episode.special"])"
+                         WatchStateDto="@watch"
+                         OnToggleWatched="@handlers.ToggleWatched" />
+        </div>
+    };
+
+    // Specials-order panel edits, keyed by the row (Season-0 number, or the
+    // file path of a film that has none yet).
+    private readonly Dictionary<string, (int? Season, int? Episode)> _specialEdit = new();
+    private bool _specialBusy;
+
+    private static string SpecialRowKey(MediaFileDto f) => f.Episode is int e ? $"#{e}" : f.FilePath;
+
+    private int? SpecialEditSeason(MediaFileDto f)
+        => _specialEdit.TryGetValue(SpecialRowKey(f), out var e) ? e.Season : f.Special?.AfterSeason;
+    private int? SpecialEditEpisode(MediaFileDto f)
+        => _specialEdit.TryGetValue(SpecialRowKey(f), out var e) ? e.Episode : f.Special?.AfterEpisode;
+
+    private void SetSpecialEditSeason(MediaFileDto f, string? raw)
+    {
+        var cur = _specialEdit.TryGetValue(SpecialRowKey(f), out var e) ? e : (f.Special?.AfterSeason, f.Special?.AfterEpisode);
+        _specialEdit[SpecialRowKey(f)] = (ParseNum(raw), cur.Item2);
+    }
+
+    private void SetSpecialEditEpisode(MediaFileDto f, string? raw)
+    {
+        var cur = _specialEdit.TryGetValue(SpecialRowKey(f), out var e) ? e : (f.Special?.AfterSeason, f.Special?.AfterEpisode);
+        _specialEdit[SpecialRowKey(f)] = (cur.Item1, int.TryParse(raw, out var n) && n >= 0 ? n : null);
+    }
+
+    private Task SaveSpecialAfterAsync(MediaFileDto f)
+    {
+        if (SpecialEditSeason(f) is not int s || SpecialEditEpisode(f) is not int e) return Task.CompletedTask;
+        return PlaceSpecialAsync(f, new SpecialPlacementRequest(AfterSeason: s, AfterEpisode: e));
+    }
+
+    private async Task PlaceSpecialAsync(MediaFileDto f, SpecialPlacementRequest req)
+    {
+        if (_specialBusy) return;
+        _specialBusy = true;
+        try
+        {
+            req = f.Episode is int ep ? req with { Episode = ep } : req with { FilePath = f.FilePath };
+            await Api.SetSpecialPlacementAsync(Id, req);
+            _specialEdit.Remove(SpecialRowKey(f));
+            await ReloadFilesAsync();
+        }
+        catch { }
+        finally { _specialBusy = false; StateHasChanged(); }
+    }
+
+    private async Task ToggleSpecialsInOrderAsync(bool on)
+    {
+        if (_specialBusy) return;
+        _specialBusy = true;
+        try
+        {
+            await Api.SetSpecialPlacementAsync(Id, new SpecialPlacementRequest(Enabled: on));
+            await ReloadFilesAsync();
+        }
+        catch { }
+        finally { _specialBusy = false; StateHasChanged(); }
+    }
+
+    /// <summary>Curator panel on the Specials tab: where each special and film
+    /// sits in the viewing order, with "watch after SxEy" / "at the end" /
+    /// "remove" / "automatic", plus the title-wide switch.</summary>
+    private RenderFragment SpecialsOrderPanel() => __builder =>
+    {
+        var rows = _files.Where(f => f.Season == 0)
+                         .GroupBy(SpecialRowKey).Select(g => g.First())
+                         .OrderBy(f => f.Episode ?? int.MaxValue)
+                         .ToList();
+        var on = !rows.Any(f => f.Special?.TitleOff == true);
+        <section class="md-card md-unmatched md-specials-order">
+            <div class="md-unmatched__head">
+                <h3 class="md-h2 md-unmatched__title">@L["media_detail.specials_order_title"]</h3>
+                <button type="button"
+                        class="@($"md-filler-toggle tv-focus {(on ? "md-filler-toggle--on" : "")}")"
+                        aria-pressed="@(on ? "true" : "false")"
+                        disabled="@_specialBusy"
+                        @onclick="@(() => ToggleSpecialsInOrderAsync(!on))">
+                    <span class="md-switch" aria-hidden="true"><span class="md-switch__thumb"></span></span>
+                    <span>@L["media_detail.specials_in_order"]</span>
+                </button>
+            </div>
+            <p class="md-unmatched__hint">@L["media_detail.specials_order_hint"]</p>
+            <div class="md-unmatched__list">
+                @foreach (var f in rows)
+                {
+                    var row   = f;
+                    var label = row.Episode is int ep ? $"{SpecialLabel(ep)} · {SpecialTitle(row, ep)}" : CleanFileTitle(row.FileName);
+                    var manualOrHidden = row.Special?.Source == "manual" || row.Special?.Hidden == true;
+                    <div class="md-unmatched__row">
+                        <span class="md-unmatched__name" title="@row.FilePath">@label</span>
+                        <span class="md-specials-order__place">@(row.Episode is null ? L["media_detail.special_not_in_order"] : PlaceText(row.Special))</span>
+                        <span class="md-unmatched__field">@L["media_detail.special_watch_after"]</span>
+                        <label class="md-unmatched__field">S
+                            <input type="number" min="1" class="fs-input md-unmatched__num"
+                                   value="@SpecialEditSeason(row)"
+                                   @onchange="@(e => SetSpecialEditSeason(row, e.Value?.ToString()))" />
+                        </label>
+                        <label class="md-unmatched__field">E
+                            <input type="number" min="0" class="fs-input md-unmatched__num"
+                                   value="@SpecialEditEpisode(row)"
+                                   @onchange="@(e => SetSpecialEditEpisode(row, e.Value?.ToString()))" />
+                        </label>
+                        <Btn Variant="solid" Size="md" OnClick="@(() => SaveSpecialAfterAsync(row))">@L["common.btn_save"]</Btn>
+                        <Btn Variant="ghost" Size="md" OnClick="@(() => PlaceSpecialAsync(row, new SpecialPlacementRequest(AtEnd: true)))">@L["media_detail.special_btn_end"]</Btn>
+                        @if (manualOrHidden)
+                        {
+                            <Btn Variant="flat" Size="md" OnClick="@(() => PlaceSpecialAsync(row, new SpecialPlacementRequest(Reset: true)))">@L["media_detail.special_btn_auto"]</Btn>
+                        }
+                        else if (row.Episode is not null)
+                        {
+                            <Btn Variant="flat" Size="md" OnClick="@(() => PlaceSpecialAsync(row, new SpecialPlacementRequest(Hidden: true)))">@L["media_detail.special_btn_hide"]</Btn>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+    };
 
     private async Task ClosePlayer()
     {
@@ -1646,7 +1933,7 @@ else
         // scan of every file + array per call.
         EnsureEpisodeLookups();
         var abs = _fileByEpisode.GetValueOrDefault((season, episode))?.AbsoluteEpisode;
-        bool Hit(HashSet<int> set) => abs is int a ? set.Contains(a) : season <= 1 && set.Contains(episode);
+        bool Hit(HashSet<int> set) => abs is int a ? set.Contains(a) : season == 1 && set.Contains(episode);
         return Hit(_fillerSet) || Hit(_recapSet);
     }
 
@@ -1703,28 +1990,28 @@ else
         StateHasChanged();
     }
 
-    /// <summary>Earlier on-disk episodes (across ALL seasons) that have no
-    /// watched row yet, relative to the just-watched (season, episode). Ordered
-    /// by (season, episode). Drives the "mark previous too?" popup. A file's
-    /// null season counts as season 1 to match the episode grid's grouping.</summary>
+    /// <summary>On-disk episodes watched before the just-watched (season,
+    /// episode) in the viewing order that have no watched row yet — specials and
+    /// films slotted in between included. Drives the "mark previous too?" popup.
+    /// A special that is not in the order only offers the specials before it.</summary>
     private List<(int Season, int Episode)> PreviousUnwatchedOnDisk(int season, int episode)
     {
-        // Specials (season 0) sort before season 1 but aren't "earlier episodes"
-        // of the run — only offer them when the user is marking within S00.
-        bool IsBefore(int s, int e) => (s > 0 || season == 0)
-            && (s < season || (s == season && e < episode));
-
         var watched = _watchStates
             .Where(w => w.IsWatched && w.Episode is not null)
             .Select(w => (Season: w.Season ?? 1, Episode: w.Episode!.Value))
             .ToHashSet();
 
+        var order = WatchOrder.Build(_files);
+        var idx = WatchOrder.IndexOf(order, (season, episode));
+        if (idx >= 0)
+            return order.Take(idx).Where(k => !watched.Contains(k)).ToList();
+
         return _files
-            .Where(f => f.Episode is not null)
-            .Select(f => (Season: f.Season ?? 1, Episode: f.Episode!.Value))
-            .Where(x => IsBefore(x.Season, x.Episode) && !watched.Contains(x))
+            .Where(f => f.Episode is not null && (f.Season ?? 1) == season && f.Episode < episode)
+            .Select(f => (Season: season, Episode: f.Episode!.Value))
+            .Where(k => !watched.Contains(k))
             .Distinct()
-            .OrderBy(x => x.Season).ThenBy(x => x.Episode)
+            .OrderBy(k => k.Episode)
             .ToList();
     }
 
