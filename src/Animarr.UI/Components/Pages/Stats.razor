@@ -6,10 +6,11 @@
 
 @*
     Personal watch-stats dashboard. KPI cards + top genres/studios + type
-    split + most-watched titles from WatchStates; activity heatmap + monthly
-    hours from the WatchEvents journal (fills over time).
-    Fluent 2 layout: stat tiles, then two "wide | side" card rows
-    (activity | by type, by month | genres + studios), then the top titles.
+    split + most-watched titles from WatchStates; activity heatmap, week after
+    week and monthly hours from the WatchEvents journal (fills over time).
+    Fluent 2 layout: stat tiles, then two independent columns — main
+    (activity, week after week, by month) and side (by type, genres,
+    studios) — each card at its own height, then the top titles.
 *@
 <div class="st-page d-page">
     <PageHeader Title="@L["stats.title"]" Subtitle="@L["stats.sub"]" />
@@ -57,90 +58,110 @@
             </div>
         </div>
 
-        @* ── Row 1: activity heatmap | type split ────────────────── *@
-        <div class="st-grid">
-            <section class="st-card st-card--wide st-card--heat">
-                <h2 class="st-card__title">@L["stats.heatmap"]</h2>
-                @if (_heatByDay.Count == 0 || _heatByDay.Values.All(m => m <= 0))
-                {
-                    @* Journal still thin (or same-day only, rounded to 0 min) — a
-                       lone cell reads as broken; show the "fills over time" note. *@
-                    <div class="st-heat-empty">@L["stats.heatmap_empty"]</div>
-                }
-                else
-                {
-                    var dows = L["calendar.weekdays_short"].Split(',');
-                    <div class="st-heat-scroll">
-                        @* One grid, column-major: the axis column (weekday labels)
-                           then one column per week — month label on top, Mon..Sun
-                           cells below. Week columns are display:contents. *@
-                        <div class="st-heat" style="--weeks:@HeatWeeks">
-                            <div class="st-heat__col" aria-hidden="true">
-                                <span class="st-heat__month"></span>
-                                @for (int d = 0; d < 7; d++)
-                                {
-                                    <span class="st-heat__dow">@(dows.Length == 7 && d % 2 == 0 && d < 6 ? dows[d + 1] : "")</span>
-                                }
-                            </div>
-                            @for (int w = 0; w < HeatWeeks; w++)
-                            {
-                                var wk = _heatStart.AddDays(w * 7);
-                                <div class="st-heat__col">
-                                    <span class="st-heat__month" aria-hidden="true">@(wk.Day <= 7 && w < HeatWeeks - 2 ? MonthLabel(wk.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture)) : "")</span>
+        @* ── Two columns, each card at its natural height: a short card no
+           longer stretches to its row neighbour (an empty "By month" next to
+           the long genre list). Below 900px the side column follows. *@
+        <div class="st-cols">
+            <div class="st-col">
+                <section class="st-card st-card--heat">
+                    <h2 class="st-card__title">@L["stats.heatmap"]</h2>
+                    @if (_heatByDay.Count == 0 || _heatByDay.Values.All(m => m <= 0))
+                    {
+                        @* Journal still thin (or same-day only, rounded to 0 min) — a
+                           lone cell reads as broken; show the "fills over time" note. *@
+                        <div class="st-heat-empty">@L["stats.heatmap_empty"]</div>
+                    }
+                    else
+                    {
+                        var dows = L["calendar.weekdays_short"].Split(',');
+                        <div class="st-heat-scroll">
+                            @* One grid, column-major: the axis column (weekday labels)
+                               then one column per week — month label on top, Mon..Sun
+                               cells below. Week columns are display:contents. *@
+                            <div class="st-heat" style="--weeks:@HeatWeeks">
+                                <div class="st-heat__col" aria-hidden="true">
+                                    <span class="st-heat__month"></span>
                                     @for (int d = 0; d < 7; d++)
                                     {
-                                        var day = _heatStart.AddDays(w * 7 + d);
-                                        var mins = _heatByDay.GetValueOrDefault(day, -1);
-                                        var lvl = mins < 0 ? -1 : HeatLevel(mins);
-                                        <span class="@($"st-heat__cell st-heat__cell--l{lvl}")"
-                                              title="@(mins >= 0 ? $"{day:yyyy-MM-dd}: {HoursMain(mins)}" : day.ToString("yyyy-MM-dd"))"></span>
+                                        <span class="st-heat__dow">@(dows.Length == 7 && d % 2 == 0 && d < 6 ? dows[d + 1] : "")</span>
                                     }
                                 </div>
-                            }
+                                @for (int w = 0; w < HeatWeeks; w++)
+                                {
+                                    var wk = _heatStart.AddDays(w * 7);
+                                    <div class="st-heat__col">
+                                        <span class="st-heat__month" aria-hidden="true">@(wk.Day <= 7 && w < HeatWeeks - 2 ? MonthLabel(wk.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture)) : "")</span>
+                                        @for (int d = 0; d < 7; d++)
+                                        {
+                                            var day = _heatStart.AddDays(w * 7 + d);
+                                            var mins = _heatByDay.GetValueOrDefault(day, -1);
+                                            var lvl = mins < 0 ? -1 : HeatLevel(mins);
+                                            <span class="@($"st-heat__cell st-heat__cell--l{lvl}")"
+                                                  title="@(mins >= 0 ? $"{day:yyyy-MM-dd}: {HoursMain(mins)}" : day.ToString("yyyy-MM-dd"))"></span>
+                                        }
+                                    </div>
+                                }
+                            </div>
                         </div>
-                    </div>
-                }
-            </section>
-
-            @if (s.ByType.Count > 0)
-            {
-                var typeTotal = s.ByType.Sum(t => t.Minutes);
-                <section class="st-card st-card--side">
-                    <div class="st-card__head">
-                        <h2 class="st-card__title">@L["stats.by_type"]</h2>
-                        <span class="st-card__aside">@HoursMain(typeTotal)</span>
-                    </div>
-                    <div class="st-stack" aria-hidden="true">
-                        @foreach (var t in s.ByType)
-                        {
-                            <span class="st-stack__seg st-tone--@t.Type" style="flex-grow:@t.Minutes"></span>
-                        }
-                    </div>
-                    <ul class="st-legend">
-                        @foreach (var t in s.ByType)
-                        {
-                            <li class="st-legend__row">
-                                <span class="st-legend__sw st-tone--@t.Type"></span>
-                                <span class="st-legend__name">@L[$"stats.type_{t.Type}"]</span>
-                                <span class="st-legend__meta">@L.Get("stats.n_titles", t.Titles) · @HoursMain(t.Minutes)</span>
-                                <span class="st-legend__pct">@Pct(t.Minutes, typeTotal)%</span>
-                            </li>
-                        }
-                    </ul>
+                    }
                 </section>
-            }
-        </div>
 
-        @* ── Row 2: monthly hours | top genres + studios ─────────── *@
-        @if (s.ByMonth.Any(m => m.Minutes > 0) || s.TopGenres.Count > 0 || s.TopStudios.Count > 0)
-        {
-            <div class="st-grid">
-                @* Only worth a bar chart once the journal has real minutes — a
-                   single flat month reads as broken, so hold the card until then. *@
+                @if (s.Weekly is { Count: > 0 } weekly)
+                {
+                    <section class="st-card">
+                        <div class="st-card__head">
+                            <h2 class="st-card__title">@L["stats.weekly"]</h2>
+                            <span class="st-card__aside">@L.Get("stats.weekly_aside", weekly[0].Weeks.Count)</span>
+                        </div>
+                        <ul class="st-weekly">
+                            @foreach (var w in weekly)
+                            {
+                                <li class="st-weekly__row">
+                                    <a class="st-weekly__art tv-focus" href="/catalog/@w.MediaItemId" title="@w.Title" tabindex="-1">
+                                        @if (!string.IsNullOrEmpty(w.PosterUrl))
+                                        {
+                                            <img loading="lazy" src="@Animarr.UI.Services.MediaUrl.Absolute(w.PosterUrl)" alt="" />
+                                        }
+                                        else
+                                        {
+                                            <DIcon Name="video" Size="16" />
+                                        }
+                                    </a>
+                                    <div class="st-weekly__body">
+                                        <div class="st-weekly__head">
+                                            <a class="st-weekly__name tv-focus" href="/catalog/@w.MediaItemId" title="@w.Title">@w.Title</a>
+                                            @if (w.CurrentStreak >= 2)
+                                            {
+                                                <span class="st-weekly__chip"><DIcon Name="flash" Size="12" />@L.Get("stats.weekly_streak", w.CurrentStreak)</span>
+                                            }
+                                        </div>
+                                        @* One cell per week, oldest → this week (same span as the heatmap). *@
+                                        <div class="st-weekly__strip" aria-hidden="true">
+                                            @for (int i = 0; i < w.Weeks.Count; i++)
+                                            {
+                                                <span class="@(w.Weeks[i] ? "st-weekly__wk st-weekly__wk--on" : "st-weekly__wk")"
+                                                      title="@WeekLabel(w.Weeks.Count, i)"></span>
+                                            }
+                                        </div>
+                                        <div class="st-weekly__meta">
+                                            @L.Get("stats.weekly_active", w.ActiveWeeks, w.Weeks.Count)
+                                            · @L.Get("stats.weekly_rate", w.EpisodesPerWeek)
+                                            @if (w.UsualDay is >= 0 and <= 6)
+                                            {
+                                                @($" · {L[$"stats.usually_{w.UsualDay}"]}")
+                                            }
+                                        </div>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
                 @if (s.ByMonth.Any(m => m.Minutes > 0))
                 {
                     var mMax = s.ByMonth.Max(m => m.Minutes);
-                    <section class="st-card st-card--wide">
+                    <section class="st-card">
                         <h2 class="st-card__title">@L["stats.by_month"]</h2>
                         <div class="st-months">
                             @foreach (var m in s.ByMonth)
@@ -155,48 +176,74 @@
                         </div>
                     </section>
                 }
+            </div>
 
-                @if (s.TopGenres.Count > 0 || s.TopStudios.Count > 0)
+            <div class="st-col st-col--side">
+                @if (s.ByType.Count > 0)
                 {
-                    <section class="st-card st-card--side">
-                        @if (s.TopGenres.Count > 0)
-                        {
-                            var gMax = s.TopGenres.Max(g => g.Minutes);
-                            <div class="st-part">
-                                <h2 class="st-card__title">@L["stats.top_genres"]</h2>
-                                <div class="st-meters">
-                                    @foreach (var g in s.TopGenres)
-                                    {
-                                        <div class="st-meter">
-                                            <div class="st-meter__head">
-                                                <span class="st-meter__lbl" title="@g.Label">@g.Label</span>
-                                                <span class="st-meter__val">@HoursMain(g.Minutes)</span>
-                                            </div>
-                                            <div class="st-bar"><div class="st-bar__fill" style="width:@Pct(g.Minutes, gMax)%"></div></div>
-                                        </div>
-                                    }
+                    var typeTotal = s.ByType.Sum(t => t.Minutes);
+                    <section class="st-card">
+                        <div class="st-card__head">
+                            <h2 class="st-card__title">@L["stats.by_type"]</h2>
+                            <span class="st-card__aside">@HoursMain(typeTotal)</span>
+                        </div>
+                        <div class="st-stack" aria-hidden="true">
+                            @foreach (var t in s.ByType)
+                            {
+                                <span class="st-stack__seg st-tone--@t.Type" style="flex-grow:@t.Minutes"></span>
+                            }
+                        </div>
+                        <ul class="st-legend">
+                            @foreach (var t in s.ByType)
+                            {
+                                <li class="st-legend__row">
+                                    <span class="st-legend__sw st-tone--@t.Type"></span>
+                                    <span class="st-legend__name">@L[$"stats.type_{t.Type}"]</span>
+                                    <span class="st-legend__meta">@L.Get("stats.n_titles", t.Titles) · @HoursMain(t.Minutes)</span>
+                                    <span class="st-legend__pct">@Pct(t.Minutes, typeTotal)%</span>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (s.TopGenres.Count > 0)
+                {
+                    var gMax = s.TopGenres.Max(g => g.Minutes);
+                    <section class="st-card">
+                        <h2 class="st-card__title">@L["stats.top_genres"]</h2>
+                        <div class="st-meters">
+                            @foreach (var g in s.TopGenres)
+                            {
+                                <div class="st-meter">
+                                    <div class="st-meter__head">
+                                        <span class="st-meter__lbl" title="@g.Label">@g.Label</span>
+                                        <span class="st-meter__val">@HoursMain(g.Minutes)</span>
+                                    </div>
+                                    <div class="st-bar"><div class="st-bar__fill" style="width:@Pct(g.Minutes, gMax)%"></div></div>
                                 </div>
-                            </div>
-                        }
-                        @if (s.TopStudios.Count > 0)
-                        {
-                            <div class="st-part">
-                                <h2 class="st-card__title">@L["stats.top_studios"]</h2>
-                                <ul class="st-list">
-                                    @foreach (var st in s.TopStudios)
-                                    {
-                                        <li class="st-list__row">
-                                            <span class="st-list__lbl" title="@st.Label">@st.Label</span>
-                                            <span class="st-list__val">@HoursMain(st.Minutes)</span>
-                                        </li>
-                                    }
-                                </ul>
-                            </div>
-                        }
+                            }
+                        </div>
+                    </section>
+                }
+
+                @if (s.TopStudios.Count > 0)
+                {
+                    <section class="st-card">
+                        <h2 class="st-card__title">@L["stats.top_studios"]</h2>
+                        <ul class="st-list">
+                            @foreach (var st in s.TopStudios)
+                            {
+                                <li class="st-list__row">
+                                    <span class="st-list__lbl" title="@st.Label">@st.Label</span>
+                                    <span class="st-list__val">@HoursMain(st.Minutes)</span>
+                                </li>
+                            }
+                        </ul>
                     </section>
                 }
             </div>
-        }
+        </div>
 
         @* ── Most-watched titles ─────────────────────────────────── *@
         @if (s.TopTitles.Count > 0)
@@ -265,6 +312,15 @@
     }
 
     private static int Pct(long v, long max) => max <= 0 ? 0 : (int)Math.Round(100.0 * v / max);
+
+    /// <summary>Tooltip for cell <paramref name="i"/> of an n-week strip that
+    /// ends with the current week: that week's Monday.</summary>
+    private static string WeekLabel(int n, int i)
+    {
+        var today = DateTime.Now.Date;
+        var thisMon = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        return thisMon.AddDays(-7 * (n - 1 - i)).ToString("yyyy-MM-dd");
+    }
 
     /// <summary>Compact primary value: hours when ≥ 60 min, else minutes.</summary>
     private string HoursMain(long minutes)

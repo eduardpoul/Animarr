@@ -13,7 +13,8 @@ public sealed record StatsDto(
     IReadOnlyList<TypeSlice>    ByType,
     IReadOnlyList<TopTitleStat> TopTitles,
     IReadOnlyList<HeatCell>     Heatmap,
-    IReadOnlyList<MonthStat>    ByMonth);
+    IReadOnlyList<MonthStat>    ByMonth,
+    IReadOnlyList<WeeklyTitleStat>? Weekly = null);
 
 /// <summary>Headline counters. <see cref="TotalMinutes"/> is estimated:
 /// real played minutes where the journal/state knows them, else the title's
@@ -48,3 +49,26 @@ public sealed record HeatCell(string Date, long Minutes);
 
 /// <summary>Played minutes + episodes for one calendar month (yyyy-MM).</summary>
 public sealed record MonthStat(string Month, long Minutes, int Episodes);
+
+/// <summary>A title the user keeps coming back to week after week (from the
+/// WatchEvents journal, last <see cref="Weeks"/>.Count weeks).</summary>
+/// <param name="Weeks">One flag per Monday-started week, oldest first, the
+/// last one being the current week: true when ≥ 5 min were watched.</param>
+/// <param name="ActiveWeeks">Weeks of the window with a watch.</param>
+/// <param name="CurrentStreak">Consecutive weeks up to this week (or the last
+/// one — this week's episode may still be ahead).</param>
+/// <param name="LongestStreak">Longest run of consecutive weeks in the window.</param>
+/// <param name="EpisodesPerWeek">Distinct episodes per active week, rounded:
+/// ~1 is following a weekly release, a dozen is a binge.</param>
+/// <param name="UsualDay">0 = Monday … 6 = Sunday when one weekday clearly
+/// dominates, else -1.</param>
+public sealed record WeeklyTitleStat(
+    Guid    MediaItemId,
+    string  Title,
+    string? PosterUrl,
+    IReadOnlyList<bool> Weeks,
+    int     ActiveWeeks,
+    int     CurrentStreak,
+    int     LongestStreak,
+    int     EpisodesPerWeek,
+    int     UsualDay);
