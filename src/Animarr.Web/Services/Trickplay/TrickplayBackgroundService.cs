@@ -38,6 +38,10 @@ public sealed class TrickplayBackgroundService(
         try { await Task.Delay(StartupDelay, stoppingToken); }
         catch (OperationCanceledException) { return; }
 
+        try { await RequeueOldFormatAsync(stoppingToken); }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { logger.LogWarning(ex, "[Trickplay] old-format requeue failed"); }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             bool didWork = false;
@@ -48,6 +52,23 @@ public sealed class TrickplayBackgroundService(
             try { await Task.Delay(didWork ? BusyDelay : IdleDelay, stoppingToken); }
             catch (OperationCanceledException) { break; }
         }
+    }
+
+    /// <summary>Titles holding a sprite from an older sampling format (no
+    /// <see cref="TrickplayService.SpriteSuffix"/> in its name) are made due
+    /// now instead of at their next monthly re-scan; the usual order still puts
+    /// the ones being watched first. A no-op once every sprite is regenerated;
+    /// a file that keeps failing is retried once per boot.</summary>
+    private async Task RequeueOldFormatAsync(CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var n = await db.MediaItems
+            .Where(m => m.LastTrickplayScanAt != null &&
+                        db.TrickplayAssets.Any(a => a.MediaItemId == m.Id &&
+                                                    !a.SpritePath.EndsWith(TrickplayService.SpriteSuffix)))
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.LastTrickplayScanAt, (DateTime?)null), ct);
+        if (n > 0)
+            logger.LogInformation("[Trickplay] {Count} title(s) have old-format sprites → queued for regeneration", n);
     }
 
     private async Task<bool> ProcessOneAsync(CancellationToken ct)

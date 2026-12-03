@@ -30,7 +30,8 @@ public class TrickplayAsset
     /// <summary>Absolute path of the generated sprite JPEG.</summary>
     public string SpritePath { get; set; } = string.Empty;
 
-    /// <summary>Seconds of playback each tile covers (tile N shows ~N*interval).</summary>
+    /// <summary>Seconds of playback each tile covers: tile N stands for
+    /// [N, N+1)·interval and shows a keyframe from around the middle of it.</summary>
     public int IntervalSec { get; set; }
 
     public int TileWidth  { get; set; }

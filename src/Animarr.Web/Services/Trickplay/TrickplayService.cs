@@ -13,8 +13,8 @@ namespace Animarr.Web.Services.Trickplay;
 /// <summary>
 /// Generates seek-preview sprite sheets (trickplay) for a title's files and
 /// upserts their <see cref="TrickplayAsset"/> manifests. One ffmpeg pass per
-/// file: keyframes only (<c>-skip_frame nokey</c>), one tile every
-/// ~<see cref="MinIntervalSec"/>s letterboxed into a fixed
+/// file: keyframes only (<c>-skip_frame nokey</c>), one tile per
+/// <see cref="MinIntervalSec"/>s slot of a fixed time grid, letterboxed into a fixed
 /// <see cref="TileWidth"/>×<see cref="TileHeight"/> cell, tiled into a single
 /// JPEG — a whole 24-min episode costs seconds of decode and ~0.5 MB on disk.
 ///
@@ -36,6 +36,15 @@ public sealed class TrickplayService(
     private const int MinIntervalSec = 10;
     private const int MaxTiles       = 400;
     private const int MinDurationSec = 60;
+
+    /// <summary>Ends every sprite file name; bumped when the way tiles are
+    /// sampled changes, so a sprite without it predates that change and is
+    /// regenerated (<see cref="TrickplayBackgroundService"/> re-queues its
+    /// title at startup). v2: tiles sit on a fixed time grid. v1 chained each
+    /// pick to the previous one and drifted by the keyframe overshoot on every
+    /// tile: +0.8 s per tile on 1.2 s-GOP rips, so the credits showed up
+    /// ~1.5 min early on a 24-min episode.</summary>
+    internal const string SpriteSuffix = "-v2.jpg";
 
     /// <summary>A stuck ffmpeg (dead NFS mount, corrupt file) is killed after
     /// this so it can't wedge the background queue.</summary>
@@ -78,7 +87,8 @@ public sealed class TrickplayService(
 
             var writeTime = File.GetLastWriteTimeUtc(file.FilePath);
             byPath.TryGetValue(file.FilePath, out var row);
-            if (row is not null && row.SourceWriteTimeUtc == writeTime && File.Exists(row.SpritePath))
+            if (row is not null && row.SourceWriteTimeUtc == writeTime &&
+                row.SpritePath.EndsWith(SpriteSuffix, StringComparison.Ordinal) && File.Exists(row.SpritePath))
             {
                 // Sprite is current — just keep the (season, episode) lookup key
                 // in step with the live mapping (manual overrides move files).
@@ -102,6 +112,9 @@ public sealed class TrickplayService(
             }
             else
             {
+                // An old-format sprite has another name: drop the file it leaves.
+                if (!string.Equals(row.SpritePath, fresh.SpritePath, StringComparison.Ordinal))
+                    TryDelete(row.SpritePath);
                 row.Season             = fresh.Season;
                 row.Episode            = fresh.Episode;
                 row.SpritePath         = fresh.SpritePath;
@@ -134,7 +147,11 @@ public sealed class TrickplayService(
         if (duration < MinDurationSec) return null;
 
         var interval = Math.Max(MinIntervalSec, (int)Math.Ceiling(duration / MaxTiles));
-        var count    = Math.Max(1, (int)Math.Ceiling(duration / interval));
+        // What the fps filter below emits: one frame per slot up to the end
+        // timestamp rounded to the nearest slot (measured on prod: 1451.3 s →
+        // 145 tiles, 2850.8 s → 285). The client clamps to Count-1, so the
+        // last fraction of a slot shows the last real tile, not black padding.
+        var count    = Math.Max(1, (int)Math.Round(duration / interval, MidpointRounding.AwayFromZero));
         var rows     = (count + Cols - 1) / Cols;
 
         var dir = AssetDir(folder);
@@ -147,12 +164,17 @@ public sealed class TrickplayService(
         }
         var sprite = Path.Combine(dir, SpriteFileName(file));
 
-        // Keyframes only: decode cost stays in seconds even on NAS CPUs. The
-        // ±GOP timestamp jitter doesn't matter for a 240px preview thumb.
-        // The quoted select expression keeps its comma out of the filtergraph
-        // splitter; letterbox into a fixed even-sized cell so the client's
+        // Keyframes only: decode cost stays in seconds even on NAS CPUs.
+        // fps=1/interval puts the tiles on a fixed grid of absolute timestamps:
+        // tile N (which the client shows for [N, N+1)·interval) gets the last
+        // keyframe before (N+½)·interval — the middle of its slot — duplicated
+        // when keyframes are sparser than the grid, dropped when denser. The
+        // error stays within about a GOP and never adds up: anchoring each pick
+        // on the previous one (select + prev_selected_t, v1) overshot by the
+        // keyframe gap on every tile and drifted by minutes over an episode.
+        // Letterbox into a fixed even-sized cell so the client's
         // background-position math needs no per-file geometry.
-        var vf = $"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{interval})'," +
+        var vf = $"fps=1/{interval}:round=near," +
                  $"scale={TileWidth}:{TileHeight}:force_original_aspect_ratio=decrease," +
                  $"pad={TileWidth}:{TileHeight}:(ow-iw)/2:(oh-ih)/2,tile={Cols}x{rows}";
         var psi = new ProcessStartInfo
@@ -253,15 +275,22 @@ public sealed class TrickplayService(
     }
 
     /// <summary>Readable, collision-safe sprite name: episode hint for humans,
-    /// path hash for uniqueness (alt versions of the same episode differ).</summary>
+    /// path hash for uniqueness (alt versions of the same episode differ),
+    /// <see cref="SpriteSuffix"/> for the sampling format.</summary>
     private static string SpriteFileName(MediaFileDto file)
     {
         var hash = Convert.ToHexString(
                 SHA256.HashData(Encoding.UTF8.GetBytes(file.FilePath.ToLowerInvariant())))[..10]
             .ToLowerInvariant();
         return file.Episode is int e
-            ? $"s{file.Season ?? 1:00}e{e:000}-{hash}.jpg"
-            : $"movie-{hash}.jpg";
+            ? $"s{file.Season ?? 1:00}e{e:000}-{hash}{SpriteSuffix}"
+            : $"movie-{hash}{SpriteSuffix}";
+    }
+
+    private void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception ex) { logger.LogDebug(ex, "[Trickplay] can't delete old sprite {Path}", path); }
     }
 
     private static string Truncate(string s, int max)
