@@ -20,7 +20,8 @@ namespace Animarr.Web.Services.Recs;
 ///   • "More like this": genre/tag overlap + same-type bonus among identified
 ///     titles; backfill = TMDB recommendations+similar for THIS title.
 ///   • "For you": profile = watch-seconds per genre from the user's
-///     WatchStates; candidates = untouched titles scored by profile overlap;
+///     WatchStates; candidates = titles the user never started (any watch
+///     time at all counts as started) scored by profile overlap;
 ///     backfill = TMDB related of the user's top-watched titles.
 ///
 /// Exclusions everywhere: the title itself, already-in-library matches (for
@@ -123,8 +124,10 @@ public sealed class RecsService(
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var (dismissed, dismissedTmdb, wlTmdb) = await LoadExclusionsAsync(db, userId, ct);
+        // Started since the pool was built (it lives PoolTtl) — gone at once.
+        var started = await LoadStartedAsync(db, userId, ct);
         var visible = pool
-            .Where(c => c.MediaItemId is not Guid mid || !dismissed.Contains(mid))
+            .Where(c => c.MediaItemId is not Guid mid || (!dismissed.Contains(mid) && !started.Contains(mid)))
             .Where(c => c.MediaItemId is not null ||
                         (c.TmdbId is int t && !dismissedTmdb.Contains(t) && !wlTmdb.Contains(t)))
             .ToList();
@@ -166,7 +169,10 @@ public sealed class RecsService(
                 MediaItemId = g.Key,
                 Seconds     = g.Sum(w => w.TotalWatchTimeSec),
                 LastSeen    = g.Max(w => w.LastSeenAt),
-                Touched     = g.Any(w => w.IsWatched || (w.ProgressMs ?? 0) > 0),
+                // Any watch time counts: a film left after 10 minutes, or an
+                // episode whose position got reset, has ProgressMs 0 but was
+                // started all the same.
+                Touched     = g.Any(w => w.IsWatched || (w.ProgressMs ?? 0) > 0 || w.TotalWatchTimeSec > 0),
             })
             .ToListAsync(ct);
         var events = await db.WatchEvents.AsNoTracking()
@@ -188,6 +194,7 @@ public sealed class RecsService(
         var flatWeight = states.Where(s => s.Seconds > 0)
             .ToDictionary(s => s.MediaItemId, s => (double)s.Seconds);
         var touched = states.Where(s => s.Touched).Select(s => s.MediaItemId).ToHashSet();
+        touched.UnionWith(events.Where(e => e.SecondsWatched > 0).Select(e => e.MediaItemId));
 
         List<MediaItem> SeedsOf(Dictionary<Guid, double> w, HashSet<Guid>? not = null, int take = 3) => w
             .Where(kv => kv.Value > 0 && byId.ContainsKey(kv.Key) && (not is null || !not.Contains(kv.Key)))
@@ -355,6 +362,27 @@ public sealed class RecsService(
                         m.IdentificationStatus == IdentificationStatus.Manual)
             .Select(SlimItem)
             .ToListAsync(ct);
+
+    /// <summary>Titles the user has started in any way: watched, a saved
+    /// position, any recorded watch time (state or journal). For-you never
+    /// suggests these — they belong to Continue watching / Next up.</summary>
+    private static async Task<HashSet<Guid>> LoadStartedAsync(AppDbContext db, Guid userId, CancellationToken ct)
+    {
+        var fromStates = await db.WatchStates.AsNoTracking()
+            .Where(w => w.UserId == userId &&
+                        (w.IsWatched || (w.ProgressMs ?? 0) > 0 || w.TotalWatchTimeSec > 0))
+            .Select(w => w.MediaItemId)
+            .Distinct()
+            .ToListAsync(ct);
+        var fromJournal = await db.WatchEvents.AsNoTracking()
+            .Where(e => e.UserId == userId && e.SecondsWatched > 0)
+            .Select(e => e.MediaItemId)
+            .Distinct()
+            .ToListAsync(ct);
+        var set = fromStates.ToHashSet();
+        set.UnionWith(fromJournal);
+        return set;
+    }
 
     private async Task<(HashSet<Guid> Local, HashSet<int> Tmdb, HashSet<int> WatchlistTmdb)>
         LoadExclusionsAsync(AppDbContext db, Guid userId, CancellationToken ct)
