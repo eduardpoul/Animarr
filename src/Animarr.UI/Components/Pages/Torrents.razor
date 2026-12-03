@@ -7,9 +7,8 @@
 @using Microsoft.AspNetCore.SignalR.Client
 
 @*
-    Downloads page (Fluent 2). Page header (title + History / Add), live stat
-    tiles summed from the SignalR snapshots, an Active | History pivot, and the
-    torrent list (name + folder/size meta, state badge, 4px progress bar,
+    Downloads page (Fluent 2). Page header (title + Add), live stat tiles
+    summed from the SignalR snapshots, and the torrent list (name + folder/size meta, state badge, 4px progress bar,
     rates, row actions). SignalR live snapshots merge over the persistent
     record by InfoHash for progress, state and rates.
 
@@ -20,12 +19,8 @@
 
 <div class="tor-page d-page">
 <PageHeader Title="@L["torrents.page_title"]" Subtitle="@L["torrents.page_sub"]">
-    @* Hidden below 960px — the Add action becomes the floating FAB there and
-       History is reachable through the Active | History pivot. *@
+    @* Hidden below 960px — the Add action becomes the floating FAB there. *@
     <Actions>
-        <Btn Variant="solid" Size="md" OnClick="@(() => Nav.NavigateTo("/torrents/history"))">
-            <DIcon Name="history" Size="16" /> @L["torrents.btn_history"]
-        </Btn>
         <Btn Variant="primary" Size="md" OnClick="OpenAdd">
             <DIcon Name="plus" Size="16" /> @L["torrents.btn_add"]
         </Btn>
@@ -375,13 +370,6 @@
     </div>
 }
 
-@* Active | History pivot (Fluent TabList, 3px indicator). History is a
-   sibling page, so the tabs are links. *@
-<nav class="tor-pivot" aria-label="@L["torrents.page_title"]">
-    <a href="torrents" class="tor-pivot__item is-active tv-focus" aria-current="page">@L["torrents.tab_active"]</a>
-    <a href="torrents/history" class="tor-pivot__item tv-focus">@L["torrents.tab_history"]</a>
-</nav>
-
 @if (_records is null)
 {
     <div class="torrents-loading"><InlineDots /></div>
@@ -437,7 +425,8 @@ else
                                 {
                                     @($"{folderName} · ")
                                 }
-                                @FormatBytesShort(t.TotalSize)
+                                @* Size of the files picked for download, live when known. *@
+                                @FormatBytesShort(live is { TotalSize: > 0 } ? live.TotalSize : t.TotalSize)
                             </span>
                         </td>
                         <td class="tor-cell-state">

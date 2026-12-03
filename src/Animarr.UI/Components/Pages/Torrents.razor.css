@@ -62,39 +62,6 @@
     white-space: nowrap;
 }
 
-/* ── Active | History pivot (Fluent TabList) ─────────────── */
-.tor-pivot {
-    display: flex;
-    gap: 4px;
-    margin-bottom: -8px;          /* 12px to the list instead of the page gap */
-}
-.tor-pivot__item {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 10px;
-    border-radius: var(--radius-ctrl);
-    color: var(--text-dim);
-    font-size: 14px;
-    line-height: 20px;
-    text-decoration: none;
-    transition: background var(--motion-fast), color var(--motion-fast);
-}
-.tor-pivot__item:hover { background: var(--ink-2); color: var(--text); }
-.tor-pivot__item.is-active { color: var(--text); font-weight: 600; }
-.tor-pivot__item.is-active:hover { background: transparent; }
-.tor-pivot__item.is-active::after {
-    content: "";
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 0;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--accent-hi);
-}
-
 /* ── Loading / empty ─────────────────────────────────────── */
 /* Initial-fetch placeholder host (loaders.html §06). */
 .torrents-loading { padding: 20px 0; }

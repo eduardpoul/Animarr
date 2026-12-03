@@ -52,7 +52,7 @@ public class TorrentEngineService : BackgroundService
     /// <summary>What <see cref="PersistStatsAsync"/> last wrote per torrent, so an
     /// unchanged torrent costs no DB work. Dropped (→ re-persisted, ratio re-checked)
     /// whenever something else writes the record's State or its seed-ratio inputs.</summary>
-    private readonly ConcurrentDictionary<string, (long Downloaded, long Uploaded, TorrentState State)> _persisted
+    private readonly ConcurrentDictionary<string, (long Downloaded, long Uploaded, long TotalSize, TorrentState State)> _persisted
         = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Fires every 500 ms (only if values changed) and on any torrent state change.</summary>
@@ -759,8 +759,23 @@ public class TorrentEngineService : BackgroundService
             // (partly) downloaded torrent read "0 B" / 0% until it fetches more.
             // progress×size survives restarts because mgr.Progress is rebuilt
             // from the on-disk bitfield by the startup hash-check.
-            var totalSize   = mgr.Torrent?.Size ?? 0;
-            var onDiskBytes = (long)Math.Round(totalSize * (progressPct / 100.0));
+            //
+            // Progress and size are the user's share of the torrent: the files
+            // not marked DoNotDownload. With part of a pack picked, the whole-
+            // torrent figure stalled at e.g. 38 % once everything asked for was
+            // in, and read as unfinished; PartialProgress reaches 100 %.
+            var totalSize = mgr.Torrent?.Size ?? 0;
+            long wantedSize = 0;
+            if (mgr.Torrent is not null)
+            {
+                var files = mgr.Files;
+                for (var i = 0; i < files.Count; i++)
+                    if (files[i].Priority != Priority.DoNotDownload) wantedSize += files[i].Length;
+            }
+            var partOnly  = wantedSize > 0 && wantedSize < totalSize;
+            var shownPct  = partOnly ? mgr.PartialProgress : progressPct;
+            var shownSize = partOnly ? wantedSize : totalSize;
+            var onDiskBytes = (long)Math.Round(shownSize * (shownPct / 100.0));
 
             _liveStats[hash] = new TorrentLiveStats(
                 InfoHash:         hash,
@@ -768,12 +783,12 @@ public class TorrentEngineService : BackgroundService
                                   ?? (_names.TryGetValue(hash, out var cachedName) ? cachedName : hash[..Math.Min(8, hash.Length)]),
                 SavePath:         mgr.SavePath,
                 State:            mgr.State,
-                Progress:         progressPct / 100.0,   // MonoTorrent reports 0–100; the UI wants a 0–1 fraction
+                Progress:         shownPct / 100.0,      // MonoTorrent reports 0–100; the UI wants a 0–1 fraction
                 DownloadRate:     mgr.Monitor.DownloadRate,
                 UploadRate:       mgr.Monitor.UploadRate,
                 Downloaded:       onDiskBytes,
                 Uploaded:         _uploadedTotal.GetValueOrDefault(hash),
-                TotalSize:        totalSize,
+                TotalSize:        shownSize,
                 Seeds:            mgr.Peers.Seeds,
                 Peers:            mgr.Peers.Leechs,
                 DownloadLimit:    mgr.Settings.MaximumDownloadRate,
@@ -891,7 +906,7 @@ public class TorrentEngineService : BackgroundService
         foreach (var (hash, stats) in _liveStats)
         {
             if (_persisted.TryGetValue(hash, out var last)
-                && last == (stats.Downloaded, stats.Uploaded, stats.State))
+                && last == (stats.Downloaded, stats.Uploaded, stats.TotalSize, stats.State))
                 continue;
             dirty[hash] = stats;
         }
@@ -919,6 +934,9 @@ public class TorrentEngineService : BackgroundService
                 ratioReached.Add(seeding);
             record.Downloaded = stats.Downloaded;
             record.Uploaded   = stats.Uploaded;
+            // The selected files' size (see UpdateLiveStats), so the list's
+            // fallback progress and the dashboard's byte totals match.
+            if (stats.TotalSize > 0) record.TotalSize = stats.TotalSize;
             // A Paused/Error torrent restored idle (or added paused) sits in
             // MonoTorrent's Stopped state without the user ever stopping it.
             // Writing that back flipped the record to Stopped within 30 s, the
@@ -934,7 +952,7 @@ public class TorrentEngineService : BackgroundService
         // Remember what's on disk now — only after the save went through.
         foreach (var record in records)
             if (dirty.TryGetValue(record.InfoHash, out var saved))
-                _persisted[saved.InfoHash] = (saved.Downloaded, saved.Uploaded, saved.State);
+                _persisted[saved.InfoHash] = (saved.Downloaded, saved.Uploaded, saved.TotalSize, saved.State);
 
         foreach (var mgr in ratioReached)
         {
