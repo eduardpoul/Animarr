@@ -551,9 +551,10 @@ public sealed partial class HlsSessionService
         });
         if (!videoOnly) args.AddRange(["-map", ext ? $"1:a:{audioTrackIndex}?" : $"0:a:{audioTrackIndex}?"]);
         // Audio as AudioPolicy decided for the mapped track: copied when the
-        // client decodes it and the TS demuxer it uses takes it (hls.js: AAC /
-        // MP3; a native player also AC-3 / E-AC-3 / DTS), else transcoded. An
-        // external dub is always transcoded.
+        // client decodes it and the TS demuxer it uses takes it (hls.js: AAC
+        // only — MP3 is dropped by its CODECS check; a native player also MP3 /
+        // AC-3 / E-AC-3 / DTS), else transcoded. An external dub is always
+        // transcoded.
         args.AddRange(videoOnly ? ["-an"] : audioArgs);
     }
 

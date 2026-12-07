@@ -118,20 +118,26 @@ public static class AudioPolicy
 
     /// <summary>Whether the client plays the codec where this output takes it.
     /// With a token list: what it says it decodes. Without (browser defaults):
-    /// AAC everywhere, MP3 in TS (hls.js) and in a progressive MP4
-    /// (&lt;video&gt;), not in MSE-fed fMP4.</summary>
+    /// AAC everywhere, MP3 only in a progressive MP4 (&lt;video&gt;), never
+    /// in HLS a browser plays through MSE.</summary>
     private static bool ClientTakes(string codec, ClientCaps client, AudioOutput output)
     {
-        // fMP4 HLS reaches a browser through MSE (hls.js), and MSE takes no MPEG
+        // HLS reaches a browser through MSE (hls.js), and MSE takes no MPEG
         // audio inside MP4: Chrome's MediaSource.isTypeSupported answers false
-        // for mp4a.40.34 / mp4a.6B / mp4a.69 even where <video> plays an .mp3.
-        // A browser's "mp3" token is probed as audio/mpeg — a plain MP3 file —
-        // so it says nothing about this path; copying MP3 there gave picture
-        // without sound (an HEVC + MP3 film). Native players (ExoPlayer) demux
-        // MP3 in MP4 themselves and keep the copy.
-        if (codec == "mp3" && output == AudioOutput.HlsFmp4 && !client.NativePlayer) return false;
+        // for mp4a.40.34 / mp4a.6B / mp4a.69 / audio/mp4;codecs="mp3" even where
+        // <video> plays an .mp3. A browser's "mp3" token is probed as
+        // audio/mpeg — a plain MP3 file — so it says nothing about either path:
+        //  • fMP4: copying MP3 gave picture without sound (an HEVC + MP3 film);
+        //  • TS: the master playlist has to name the track's codec (mp4a.40.34),
+        //    and hls.js 1.5 drops an audio rendition whose CODECS entry MSE
+        //    rejects — no audio SourceBuffer, no error, a silent episode
+        //    (H.264 + MP3 MKVs; measured in Chrome 156 on real segments: 0 audio
+        //    bytes decoded, AAC from the same source plays).
+        // Native players (ExoPlayer) demux MP3 in TS and MP4 themselves and keep
+        // the copy.
+        if (codec == "mp3" && output is (AudioOutput.HlsFmp4 or AudioOutput.HlsTs) && !client.NativePlayer) return false;
         if (client.HasTokens) return client.DecodesAudio(codec);
-        return codec == "aac" || (codec == "mp3" && output is AudioOutput.HlsTs or AudioOutput.Mp4Remux);
+        return codec == "aac" || (codec == "mp3" && output == AudioOutput.Mp4Remux);
     }
 
     /// <summary>
