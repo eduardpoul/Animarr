@@ -335,7 +335,7 @@
             sumDown  += s.DownloadRate;
             sumUp    += s.UploadRate;
             sumPeers += s.Peers;
-            if (s.State is "Downloading" or "Metadata") downloading++;
+            if (s.IsDownloading) downloading++;
         }
     }
     <div class="tor-stats">

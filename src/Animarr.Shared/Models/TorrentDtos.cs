@@ -69,7 +69,15 @@ public sealed record TorrentLiveStatsDto(
     int  DownloadLimit,
     int  UploadLimit,
     bool MetadataReceived,
-    Guid? FolderWatcherId);
+    Guid? FolderWatcherId)
+{
+    /// <summary>Still getting its files (or its metadata) — the one meaning of
+    /// "active download" for the nav badge, the Downloads page counter and the
+    /// editor. A finished torrent that seeds is NOT one: it has upload traffic
+    /// (protocol chatter alone is enough) but nothing left to wait for.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDownloading => State is "Downloading" or "Metadata";
+}
 
 /// <summary>
 /// Node in the torrent's file tree shown in TorrentEdit. <c>Children</c> is

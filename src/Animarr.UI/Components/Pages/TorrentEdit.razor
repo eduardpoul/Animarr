@@ -342,13 +342,13 @@
         // actually moved since the last pull and at most every few seconds — it
         // used to fire on every snapshot (2 Hz). Checked on unchanged snapshots
         // too (heartbeat), so a move the throttle skipped is still picked up.
-        if (live.State is "Downloading" or "Metadata")
+        if (live.IsDownloading)
         {
             if (live.Progress != _fileProgressFor
                 && DateTime.UtcNow - _fileProgressAt >= FileProgressMinInterval)
                 _ = RefreshFileProgressAsync(live.Progress);
         }
-        else if (prev?.State is "Downloading" or "Metadata")
+        else if (prev is { IsDownloading: true })
         {
             // Just finished / paused: one last pull so the per-file bars settle
             // on their final values instead of where the throttle last left them.

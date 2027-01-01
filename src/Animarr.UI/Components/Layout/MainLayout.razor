@@ -553,8 +553,9 @@
         _hub = Animarr.UI.Services.AnimarrHub.Build(hubUri);
         _hub.On<TorrentSnapshotEnvelope>(TorrentHubMethods.LiveSnapshot, env =>
         {
-            var live = env.Items.Count(s =>
-                s.State == "Downloading" || s.DownloadRate > 0 || s.UploadRate > 0);
+            // Seeding doesn't count: torrents seed on after finishing, so a
+            // rate-based count kept the badge up forever.
+            var live = env.Items.Count(s => s.IsDownloading);
             if (live != _activeDownloads)
             {
                 _activeDownloads = live;
