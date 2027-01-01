@@ -9,24 +9,11 @@
     <link rel="preload" id="webassembly" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 
-    <!-- Self-hosted Geist / Geist Mono / Archivo Black @font-face + preloads
-         were removed when the display + mono identity moved to Hanken
-         Grotesk. All fonts now load from the Google Fonts CDN below. For
-         an offline / air-gapped install, see lib/fonts/fonts.css + README. -->
-    <!-- v5 multi-theme CDN fonts.
-
-         Tailwind CLI v4 strips @import url() statements from tokens.css
-         during minification, so the Inter / JetBrains Mono / Quicksand /
-         Noto Serif SC / Noto Serif JP families never reached the browser
-         when we relied on @import alone. The fix is to load them via
-         explicit <link rel="stylesheet"> here in <head>, before app.css
-         parses var(--font-ui) and friends. Loading every theme's font
-         upfront keeps theme swaps FOUT-free at the cost of ~150 KB extra
-         on first paint — acceptable since this is a self-hosted app, not
-         a bandwidth-sensitive SaaS landing page. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;700&family=Noto+Serif+JP:wght@500;700&display=swap" />
+    <!-- No web fonts: the UI is Segoe UI Variable / the system face and the
+         decorative CJK titles use the OS serif (--font-cjk in tokens.css).
+         The Google Fonts stylesheet that used to sit here was render-blocking:
+         first paint waited for fonts.googleapis.com on every cold load, and
+         for its timeout on a LAN without internet. -->
 
     <!-- Global design tokens + component classes (Tailwind output baked in
          to Animarr.UI/wwwroot/app.css). -->
@@ -242,12 +229,14 @@
         <a href="." class="reload">Reload</a>
         <span class="dismiss">🗙</span>
     </div>
+    <!-- Before Blazor: its Back handler must be registered first (see motion.js). -->
+    <script src="_content/Animarr.UI/motion.js"></script>
     <script src="_framework/blazor.webassembly.js"></script>
 
     <script src="_content/Animarr.UI/backdrop.js"></script>
-    <script src="_content/Animarr.UI/animarr-calibrate.js"></script>
-    <!-- Plain, revalidated URL — see the animarr-player.css note in <head>. -->
-    <script src="_content/Animarr.UI/animarr-player.js"></script>
+    <!-- Loads animarr-player.js itself when a title is opened. Plain,
+         revalidated URLs — see the animarr-player.css note in <head>. -->
+    <script src="_content/Animarr.UI/player-boot.js"></script>
     <script src="_content/Animarr.UI/tv-nav.js"></script>
     <script src="_content/Animarr.UI/app-shell.js"></script>
     <script src="_content/Animarr.UI/qr-scan.js"></script>

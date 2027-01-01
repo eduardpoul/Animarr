@@ -45,6 +45,15 @@ public sealed class DeviceProfilesState
 
     public event Action? OnChange;
 
+    private DateTime _readAt;
+
+    /// <summary>The state read moments ago, else a fresh one: the startup gate,
+    /// the picker and the shell hand over to each other within a second.</summary>
+    public Task<DeviceStateDto?> GetRecentAsync() =>
+        State is not null && DateTime.UtcNow - _readAt < TimeSpan.FromSeconds(10)
+            ? Task.FromResult<DeviceStateDto?>(State)
+            : RefreshAsync();
+
     /// <summary>Re-read the device state from the server. Returns null (and
     /// clears <see cref="State"/>) when the endpoint is unavailable.</summary>
     public async Task<DeviceStateDto?> RefreshAsync(CancellationToken ct = default)
@@ -52,6 +61,7 @@ public sealed class DeviceProfilesState
         await PurgeLegacyAsync();
         try { State = await _api.GetDeviceStateAsync(ct); }
         catch { State = null; }
+        _readAt = DateTime.UtcNow;
         OnChange?.Invoke();
         return State;
     }
@@ -60,6 +70,7 @@ public sealed class DeviceProfilesState
     public void Apply(DeviceStateDto state)
     {
         State = state;
+        _readAt = DateTime.UtcNow;
         OnChange?.Invoke();
     }
 

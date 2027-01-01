@@ -39,9 +39,12 @@
     <div class="d-mdhero__content">
         @if (!string.IsNullOrEmpty(Item.PosterPath))
         {
-            @* Cache-buster on LastMetadataRefreshedAt — rescan overwrites the file at the same path. *@
+            @* Cache-buster on LastMetadataRefreshedAt — rescan overwrites the file at the same path.
+               The card's own picture (Poster.ImageUrl, already in the browser's
+               cache) lies under the full-size one until that arrives. *@
             <img src="@Animarr.UI.Services.MediaUrl.Image(Item.PosterPath, Item.LastMetadataRefreshedAt?.Ticks ?? 0)"
-                 alt="@Item.Title" class="d-mdhero__poster" />
+                 alt="@Item.Title" class="d-mdhero__poster"
+                 style="background-image: url('@Animarr.UI.Services.MediaUrl.Image(Item.PosterPath, Item.LastMetadataRefreshedAt?.Ticks ?? 0, 330)')" />
         }
         else
         {
@@ -78,7 +81,7 @@
                 @if (Item.Runtime is > 0) { <span>@Item.Runtime @L["media_detail_hero.runtime_unit"]</span><span class="d-mdhero__dot">·</span> }
                 @if (Item.EpisodeCount is > 0) { <span>@Item.EpisodeCount @L["media_detail_hero.episode_count_fmt_short"]</span><span class="d-mdhero__dot">·</span> }
                 @if (!string.IsNullOrEmpty(Item.Language)) { <span>@Item.Language</span><span class="d-mdhero__dot">·</span> }
-                @if (BestConfidence is > 0)
+                @if (!Partial && BestConfidence is > 0)
                 {
                     <span class="d-mdhero__conf">@($"{BestConfidence:P0}") @L["media_detail_hero.match_suffix"]</span>
                 }
@@ -91,7 +94,11 @@
                no watch state yet). data-tv-autofocus parks the TV remote on
                the primary; without one, focus falls through to Favorite. *@
             <div class="d-mdhero__cta">
-                @if (Continue is not null)
+                @if (Partial)
+                {
+                    <span class="d-mdhero__cta-skel" aria-hidden="true"></span>
+                }
+                else if (Continue is not null)
                 {
                     <Btn Variant="primary" Size="lg" OnClick="OnContinue" data-tv-autofocus="true">
                         <DIcon Name="@Continue.IconName" Size="16" />
@@ -141,6 +148,9 @@
 
 @code {
     [Parameter, EditorRequired] public MediaItemDto Item { get; set; } = null!;
+    /// <summary>Item is the catalog card (LibraryCache), the title itself is
+    /// still loading: hold the main button's place.</summary>
+    [Parameter] public bool Partial { get; set; }
     [Parameter] public string BackHref { get; set; } = "/";
     [Parameter] public EventCallback OnEditClick { get; set; }
     /// <summary>False hides the Edit chip — metadata editing is admin-only server-side.</summary>

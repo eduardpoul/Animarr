@@ -1,15 +1,15 @@
 /* ============================================================
-   PinKeypad — 4–6 digit numeric keypad, Fluent 2.
+   PinKeypad — 4–6 digit numeric keypad.
 
-   The component is unstyled relative to the surrounding container —
-   the parent decides whether to embed it in a centered card, a
-   modal backdrop, or a tab body. Keep the rules local so the
-   keypad behaves the same in every host.
+   Brings no chrome of its own: the parent puts it on a page, in a
+   card or over a scrim. Sizes follow the window height, so the whole
+   keypad fits a 540px-high TV browser and a phone without scrolling.
    ============================================================ */
 
 .d-pin {
-    /* 280px keypad; the keys grid computes its column width from it. */
-    width: 280px;
+    --key: clamp(50px, 9.6dvh, 72px);
+    --gap: clamp(8px, 1.8dvh, 16px);
+    width: 300px;
     max-width: 100%;
     margin: 0 auto;
     display: flex;
@@ -21,191 +21,205 @@
     outline: none;
 }
 
+/* ── Picture + text ─────────────────────────────────────────── */
+.d-pin__avatar {
+    width: clamp(56px, 13dvh, 96px);
+    height: clamp(56px, 13dvh, 96px);
+    margin-bottom: clamp(8px, 1.8dvh, 16px);
+    border-radius: 50%;
+    view-transition-name: vt-avatar;
+}
+.d-pin__avatar ::deep .d-avatar {
+    width: 100%;
+    height: 100%;
+    font-size: clamp(20px, 4.4dvh, 34px);
+}
+
 .d-pin__title {
     font-family: var(--font-display);
     font-size: 20px;
     line-height: 28px;
     font-weight: 600;
-    letter-spacing: 0;
     color: var(--text);
     text-align: center;
+    animation: d-pin-step 320ms var(--ease-out);
 }
 
-.d-pin__sub {
+/* Two lines, always: the error replaces the subtitle and the keys under
+   it stay where they are. */
+.d-pin__msg {
+    min-height: 40px;
     margin-top: 4px;
-    margin-bottom: 24px;
+    display: grid;
+    align-items: start;
+    justify-items: center;
+}
+.d-pin__note {
     font-size: 14px;
     line-height: 20px;
     color: var(--text-dim);
     text-align: center;
+    text-wrap: balance;
+    animation: d-pin-step 320ms var(--ease-out);
+}
+.d-pin__note--error {
+    color: var(--danger);
+    font-weight: 600;
+    animation: d-pin-note 180ms ease-out;
 }
 
-/* ── Dots row ──────────────────────────────────────────────────
-   Four discs that fill as digits land. */
+@keyframes d-pin-step { from { opacity: 0; transform: translateX(20px); } }
+@keyframes d-pin-note { from { opacity: 0; } }
+
+/* ── Dots ───────────────────────────────────────────────────── */
 .d-pin__dots {
     display: flex;
-    gap: 16px;
     justify-content: center;
-    margin-bottom: 24px;
+    height: 14px;
+    margin: clamp(6px, 1.6dvh, 14px) 0 clamp(14px, 3dvh, 28px);
 }
-
 .d-pin__dot {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
+    margin: 0 8px;
     box-sizing: border-box;
     border-radius: 50%;
-    background: transparent;
-    border: 1px solid var(--stroke-ctrl-acc);
-    transition: background var(--motion-fast), border-color var(--motion-fast);
+    border: 1.5px solid var(--stroke-ctrl-acc);
+    transition:
+        background 120ms ease-out, border-color 120ms ease-out,
+        width 200ms var(--ease-out), margin 200ms var(--ease-out), opacity 120ms ease-out;
 }
+/* The 5th and 6th digits open their own place in the row. */
+.d-pin__dot.is-spare { width: 0; margin: 0; opacity: 0; }
+
 .d-pin__dot.is-on {
     background: var(--accent-hi);
     border-color: var(--accent-hi);
+    animation: d-pin-pop 260ms var(--ease-spring);
+}
+@keyframes d-pin-pop { from { transform: scale(0.4); } }
+
+/* Waiting for the server. Starts late: a local server answers sooner. */
+.d-pin.is-busy .d-pin__dot.is-on {
+    animation:
+        d-pin-pop 260ms var(--ease-spring),
+        d-pin-wave 900ms ease-in-out calc(280ms + var(--i) * 90ms) infinite;
+}
+@keyframes d-pin-wave { 50% { transform: translateY(-5px); opacity: 0.6; } }
+
+.d-pin.is-success .d-pin__dot.is-on {
+    background: var(--success);
+    border-color: var(--success);
 }
 
-/* Wrong-PIN feedback: tiny lateral shake. Plays once per error
-   set by the parent (component flips .is-shake on, then clears it
-   on the next render so subsequent re-renders don't replay). */
-.d-pin__dots.is-shake {
-    animation: d-pin-shake 0.32s cubic-bezier(.36,.07,.19,.97);
-}
-
+/* Wrong PIN: red and sideways, then empty. */
+.d-pin__dots.is-wrong { animation: d-pin-shake 420ms cubic-bezier(.36, .07, .19, .97); }
+.d-pin__dots.is-wrong .d-pin__dot { animation: d-pin-wrong 620ms ease-out; }
 @keyframes d-pin-shake {
-    10%, 90% { transform: translateX(-2px); }
-    20%, 80% { transform: translateX(3px); }
-    30%, 50%, 70% { transform: translateX(-5px); }
-    40%, 60% { transform: translateX(5px); }
+    10%, 90% { transform: translateX(-3px); }
+    20%, 80% { transform: translateX(5px); }
+    30%, 50%, 70% { transform: translateX(-9px); }
+    40%, 60% { transform: translateX(9px); }
+}
+@keyframes d-pin-wrong {
+    0%, 65% { background: var(--danger); border-color: var(--danger); }
 }
 
-/* Fluent MessageBar (error intent). */
-.d-pin__error {
-    width: 100%;
-    box-sizing: border-box;
-    margin-bottom: 16px;
-    padding: 8px 12px;
-    background: color-mix(in oklch, var(--danger) 12%, transparent);
-    border: 1px solid color-mix(in oklch, var(--danger) 35%, transparent);
-    border-radius: var(--radius-ctrl);
-    color: var(--text);
-    font-size: 14px;
-    line-height: 20px;
-    text-align: center;
-}
-
-/* ── Keys grid ──────────────────────────────────────────────── */
+/* ── Keys ───────────────────────────────────────────────────── */
 .d-pin__keys {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    width: 100%;
+    grid-template-columns: repeat(3, var(--key));
+    justify-content: center;
+    gap: var(--gap) calc(var(--gap) + 8px);
 }
-
-/* Digit key — Fluent default button, enlarged for touch / 10-foot use. */
 .d-pin__key {
     appearance: none;
-    cursor: pointer;
-    height: 56px;
-    box-sizing: border-box;
-    border-radius: var(--radius-ctrl);
-    background: var(--surface);
-    border: 1px solid var(--stroke-ctrl);
+    position: relative;
+    overflow: hidden;
+    width: var(--key);
+    height: var(--key);
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    background: var(--ink-2);
     color: var(--text);
     font-family: var(--font-display);
-    font-size: 20px;
-    line-height: 28px;
+    font-size: 24px;
+    line-height: 1;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     display: grid;
     place-items: center;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
     transition:
-        background var(--motion-fast),
-        border-color var(--motion-fast);
+        background var(--motion-fast), color var(--motion-fast),
+        border-color var(--motion-fast), transform 160ms var(--ease-out);
 }
-.d-pin__key:hover {
-    background: var(--surface-2);
-    border-color: var(--stroke-ctrl-hi);
-}
-.d-pin__key:active {
-    background: var(--surface-3);
-}
+.d-pin__key:hover { background: var(--ink-3); }
+.d-pin__key:active { transform: scale(0.93); }
 
-/* The empty cell in the 4th row keeps the layout 3-wide without
-   inserting another digit. Pointer-events:none so accidental
-   keyboard focus skips it. */
-.d-pin__key--spacer {
-    visibility: hidden;
+.d-pin__ripple {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--accent-hi);
+    opacity: 0;
     pointer-events: none;
+    animation: d-pin-ripple 380ms ease-out;
+}
+@keyframes d-pin-ripple {
+    from { opacity: 0.34; transform: scale(0.35); }
+    to   { opacity: 0;    transform: scale(1); }
 }
 
-/* Disabled keys (verifying on the server / OK below the minimum length). */
-.d-pin__key:disabled {
-    cursor: default;
-    opacity: 0.45;
-}
-.d-pin__key:disabled:hover {
-    background: var(--surface);
-    border-color: var(--stroke-ctrl);
-}
+/* Backspace — no fill, so the eye doesn't read it as an 11th digit. */
+.d-pin__key--back { background: transparent; color: var(--text-dim); }
+.d-pin__key--back:hover { color: var(--text); background: var(--ink-2); }
 
-/* OK — Fluent accent button: the submit for a 4–6 digit PIN. */
+/* ✓ — quiet until there are enough digits, then the accent pops in. */
 .d-pin__key--ok {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text-faint);
+    cursor: default;
+}
+.d-pin__key--ok:hover { background: transparent; }
+.d-pin__key--ok:not(.is-ready):active { transform: none; }
+.d-pin__key--ok.is-ready {
     background: var(--accent);
     border-color: transparent;
     color: var(--on-accent);
+    cursor: pointer;
+    animation: d-pin-ready 300ms var(--ease-spring);
 }
-.d-pin__key--ok:hover:not(:disabled) {
-    /* Same Fluent hover as Btn primary: toward the page ink. */
-    background: color-mix(in oklch, var(--accent), var(--text) 12%);
-    border-color: transparent;
-}
-.d-pin__key--ok:active:not(:disabled) {
-    background: color-mix(in oklch, var(--accent), var(--bg-0) 18%);
-}
-.d-pin__key--ok:disabled,
-.d-pin__key--ok:disabled:hover {
-    background: var(--surface);
-    border-color: var(--stroke-ctrl);
-    color: var(--text-dim);
-}
+/* Same hover as Btn primary: toward the page ink. */
+.d-pin__key--ok.is-ready:hover { background: color-mix(in oklch, var(--accent), var(--text) 12%); }
+@keyframes d-pin-ready { from { transform: scale(0.82); } }
 
-/* Backspace — subtle button so the eye doesn't read it as "10". */
-.d-pin__key--back {
-    background: transparent;
-    border-color: transparent;
-    color: var(--text-dim);
-}
-.d-pin__key--back:hover {
-    background: var(--ink-2);
-    border-color: transparent;
-    color: var(--text);
-}
-.d-pin__key--back:active { background: var(--ink-3); }
-
-/* Links row under the keypad: "Forgot PIN?" + "Cancel". */
+/* ── Links ──────────────────────────────────────────────────── */
 .d-pin__links {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 4px 8px;
-    margin-top: 16px;
+    margin-top: clamp(8px, 2dvh, 20px);
 }
-.d-pin__links .d-pin__cancel { margin-top: 0; }
-
-/* ── Cancel under the keypad — Fluent subtle button ─────────── */
-.d-pin__cancel {
+.d-pin__link {
     appearance: none;
     cursor: pointer;
-    margin-top: 16px;
     min-height: 32px;
     padding: 5px 12px;
     background: transparent;
     border: 0;
     border-radius: var(--radius-ctrl);
-    color: var(--text);
+    color: var(--text-dim);
     font-family: var(--font-ui);
     font-size: 14px;
     line-height: 20px;
-    transition: background var(--motion-fast);
+    transition: background var(--motion-fast), color var(--motion-fast);
 }
-.d-pin__cancel:hover  { background: var(--ink-2); }
-.d-pin__cancel:active { background: var(--ink-3); }
+.d-pin__link:hover  { background: var(--ink-2); color: var(--text); }
+.d-pin__link:active { background: var(--ink-3); }

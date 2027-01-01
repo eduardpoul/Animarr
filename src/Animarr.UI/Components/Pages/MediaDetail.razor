@@ -4,6 +4,7 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject UserContextState UserCtx
+@inject LibraryCache Library
 @* The signed-in HttpClient (cookie) — per-profile track memory, which the
    player's own fetch can't reach from the MAUI WebView (REST is cookie-only). *@
 @inject HttpClient Http
@@ -25,13 +26,10 @@
 
 <PageTitle>Animarr</PageTitle>
 
-@if (_loading)
+@if (_loading && _item is null)
 {
-    <div class="animarr-progress">
-        <div class="animarr-progress__track">
-            <div class="animarr-progress__fill animarr-progress__fill--indeterminate"></div>
-        </div>
-    </div>
+    <MediaDetailSkeleton Hero="true" />
+    <MediaDetailSkeleton Episodes="true" />
 }
 else if (_item is null)
 {
@@ -98,7 +96,8 @@ else
 
     @* Hero with full-bleed fanart, Back, poster + title, and the action row
        (Play / Continue · Watched · Favorite · Edit). *@
-    <MediaDetailHero Item="@item"
+    <MediaDetailHero @key="(item.Id, item.LastMetadataRefreshedAt)"
+                     Item="@item" Partial="@_partial"
                      BackHref="/"
                      Continue="@_continueAction"
                      OnContinueClick="OnHeroContinue"
@@ -129,9 +128,15 @@ else
 
             @* Episodes (series/anime) — season pivot, progress + view tools,
                then the grid / detailed list. Gating vars are computed above. *@
-            @if (showEpisodeGrid)
+            @if (_partial)
             {
-                <section class="md-seasons">
+                <div class="@(isMultiEpisode ? "md-seasons" : "md-movie-section")">
+                    <MediaDetailSkeleton Episodes="@isMultiEpisode" />
+                </div>
+            }
+            else if (showEpisodeGrid)
+            {
+                <section class="md-seasons m-loaded">
                     <nav class="md-season-tabs" aria-label="Seasons">
                         @if (hasSeasonMeta)
                         {
@@ -405,7 +410,7 @@ else
             else if (isMovieLike)
             {
                 @* What's on disk — file, quality, tracks. Actions live in the hero. *@
-                <section class="md-movie-section">
+                <section class="md-movie-section m-loaded">
                     <MovieFileCard FileName="@(movieFile?.FileName)"
                                    FilePath="@(movieFile?.FilePath)"
                                    SizeBytes="@(movieFile?.SizeBytes)"
@@ -477,7 +482,13 @@ else
 
         @* Side column — Fluent cards with key/value rows. *@
         <aside class="md-aside">
-            <section class="md-card md-details">
+        @if (_partial)
+        {
+            <MediaDetailSkeleton Height="200" />
+        }
+        else
+        {
+            <section class="md-card md-details m-loaded">
                 <h2 class="md-h2">@L["media_detail.overline_details"]</h2>
                 <dl class="md-kv">
                     @if (!string.IsNullOrEmpty(item.Studio)) { <dt>@L["media_detail.detail_studio"]</dt><dd>@item.Studio</dd> }
@@ -501,7 +512,7 @@ else
                 </dl>
             </section>
 
-            <section class="md-card md-ident">
+            <section class="md-card md-ident m-loaded">
                 <h2 class="md-h2">@L["media_detail.overline_identification"]</h2>
                 @if (item.TmdbId is not null)
                 {
@@ -549,6 +560,7 @@ else
                     <TvRemuxPanel MediaItemId="@item.Id" />
                 </section>
             }
+        }
         </aside>
     </div>
 
@@ -598,6 +610,9 @@ else
     private MediaItemDto? _item;
     private MediaFileDto[] _files = Array.Empty<MediaFileDto>();
     private bool _loading = true;
+    /// <summary>_item is the catalog card, the title itself is on its way:
+    /// the hero is real, the body is a skeleton.</summary>
+    private bool _partial;
     private ContinueWatchDto? _continue;
     private ContinueAction?   _continueAction;
     private List<WatchStateDto> _watchStates = new();
@@ -792,6 +807,17 @@ else
     private async Task LoadAsync()
     {
         _loading = true;
+        if (_item?.Id != Id)
+        {
+            // Nothing of the previous title may show through the new one.
+            _files = Array.Empty<MediaFileDto>();
+            _continue = null;
+            _continueAction = null;
+            _movieWatched = false;
+            SetWatchStates(Array.Empty<WatchStateDto>());
+            _item    = Library.Find(Id);
+            _partial = _item is not null;
+        }
         try
         {
             // The four fetches are independent — issue them together (they
@@ -833,6 +859,7 @@ else
         }
         catch { _item = null; }
         _loading = false;
+        _partial = false;
         StateHasChanged();
 
         // Stage B: pull per-episode TMDB metadata in the background so the page
@@ -1947,6 +1974,7 @@ else
         // Optimistic update — flip locally first so the star animates
         // instantly while the network round-trip happens.
         _item = _item with { IsFavorite = nextState };
+        Library.Patch(_item.Id, m => m with { IsFavorite = nextState });
         StateHasChanged();
         try
         {
@@ -1957,6 +1985,7 @@ else
         {
             // Rollback on failure so the UI matches server reality.
             _item = _item with { IsFavorite = !nextState };
+            Library.Patch(_item.Id, m => m with { IsFavorite = !nextState });
             StateHasChanged();
         }
     }

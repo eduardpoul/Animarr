@@ -5,21 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Animarr</title>
     <base href="/" />
-    <!-- v5 multi-theme CDN fonts.
-
-         Tailwind CLI v4 strips @import url() declarations from tokens.css
-         during minification, so the Inter / JetBrains Mono / Quicksand /
-         Noto Serif SC / Noto Serif JP families never load through the
-         compiled app.css alone. Explicit <link rel="stylesheet"> here in
-         <head> guarantees var(--font-ui), var(--font-display) and the rest
-         get real glyphs (not the system-ui fallback that renders Welcome
-         and Server Settings titles in Roboto-serif). Loaded upfront so
-         theme swap is FOUT-free. The MAUI WebView still has internet
-         (same WebView shell as a regular browser) so the CDN hit works
-         on all targets. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;700&family=Noto+Serif+JP:wght@500;700&display=swap" />
+    <!-- No web fonts: the UI is Segoe UI Variable / the system face and the
+         decorative CJK titles use the OS serif (--font-cjk in tokens.css).
+         The Google Fonts stylesheet that used to sit here was render-blocking:
+         first paint waited for fonts.googleapis.com on every cold load, and
+         for its timeout on a LAN without internet. -->
 
     <!-- Global design tokens + Tailwind output. Lives in Animarr.UI's wwwroot
          and gets exposed as a static web asset under _content/Animarr.UI/.
@@ -661,9 +651,11 @@
         <a href="." class="reload">Reload</a>
         <span class="dismiss">🗙</span>
     </div>
+    <!-- Before Blazor: its Back handler must be registered first (see motion.js). -->
+    <script src="_content/Animarr.UI/motion.js"></script>
     <script src="_framework/blazor.webview.js" autostart="false"></script>
-    <script src="_content/Animarr.UI/animarr-calibrate.js"></script>
-    <script src="_content/Animarr.UI/animarr-player.js"></script>
+    <!-- Loads animarr-player.js itself when a title is opened. -->
+    <script src="_content/Animarr.UI/player-boot.js"></script>
     <script src="_content/Animarr.UI/tv-nav.js"></script>
     <script src="_content/Animarr.UI/app-shell.js"></script>
     <script src="_content/Animarr.UI/qr-scan.js"></script>

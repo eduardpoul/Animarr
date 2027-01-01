@@ -354,11 +354,16 @@ public static class MauiProgram
             // Current before the request hits the socket. We still seed it
             // with the same serverUrl so any pre-handler diagnostic logging
             // shows a sane host instead of "placeholder.local".
-            return new HttpClient(pipeline)
+            var client = new HttpClient(pipeline)
             {
                 BaseAddress = new Uri(serverUrl),
                 Timeout     = TimeSpan.FromSeconds(30),
             };
+            // Browsers send this on their own; the server starts a new
+            // account's interface language from it.
+            client.DefaultRequestHeaders.AcceptLanguage.ParseAdd(
+                System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+            return client;
         });
         builder.Services.AddAnimarrApiClient();
         builder.Services.AddAnimarrUiState();

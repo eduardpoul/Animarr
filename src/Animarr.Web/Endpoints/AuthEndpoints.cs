@@ -125,6 +125,7 @@ internal static class AuthEndpoints
 
         // ─── Preferences ─────────────────────────────────────────────────
         app.MapGet(ApiRoutes.MePreferences, async (
+            HttpContext http,
             IUserContext userCtx,
             IDbContextFactory<AppDbContext> dbFactory,
             IAppConfigService cfg,
@@ -137,7 +138,7 @@ internal static class AuthEndpoints
             // Lazy-create defaults on first read.
             if (prefs is null)
             {
-                prefs = new UserPreferences { UserId = uid.Value };
+                prefs = NewPreferences(uid.Value, http);
                 db.UserPreferences.Add(prefs);
                 await db.SaveChangesAsync(ct);
             }
@@ -146,6 +147,7 @@ internal static class AuthEndpoints
 
         app.MapMethods(ApiRoutes.MePreferences, new[] { "PATCH" }, async (
             UpdatePreferencesRequest req,
+            HttpContext http,
             IUserContext userCtx,
             IDbContextFactory<AppDbContext> dbFactory,
             IAppConfigService cfg,
@@ -157,7 +159,7 @@ internal static class AuthEndpoints
             var prefs = await db.UserPreferences.FirstOrDefaultAsync(p => p.UserId == uid, ct);
             if (prefs is null)
             {
-                prefs = new UserPreferences { UserId = uid.Value };
+                prefs = NewPreferences(uid.Value, http);
                 db.UserPreferences.Add(prefs);
             }
 
@@ -598,6 +600,21 @@ internal static class AuthEndpoints
         }).RequireAuthorization();
 
         return app;
+    }
+
+    /// <summary>Interface languages with a pack (LocalizationService.SupportedLanguages).</summary>
+    private static readonly string[] UiLanguages = ["en", "ru", "uk", "de", "es"];
+
+    /// <summary>First preferences row of a user. The language starts as the
+    /// client's own (Accept-Language) — the one the sign-in screens were just
+    /// shown in — instead of switching everybody to English after sign-in.</summary>
+    private static UserPreferences NewPreferences(Guid userId, HttpContext http)
+    {
+        var language = http.Request.GetTypedHeaders().AcceptLanguage
+            .OrderByDescending(l => l.Quality ?? 1)
+            .Select(l => l.Value.ToString().Split('-')[0].ToLowerInvariant())
+            .FirstOrDefault(l => UiLanguages.Contains(l));
+        return new UserPreferences { UserId = userId, Language = language ?? "en" };
     }
 
     /// <summary>The server-wide loudness levelling switch, reported to every

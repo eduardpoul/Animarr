@@ -1,6 +1,6 @@
 /* "Who's watching?" startup gate. Renders on the AuthLayout page
-   background: title + a centred grid of Fluent profile cards. PIN entry
-   swaps in a centred dialog card around <PinKeypad>. */
+   background: title + a centred row of profile pictures. Picking one flies
+   its picture into the PIN step (<PinKeypad>), on the same bare page. */
 .d-who {
     position: relative;
     z-index: 2;   /* above AuthLayout's fixed backdrop layers */
@@ -24,8 +24,8 @@
 .d-who__title {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 28px;
-    line-height: 36px;
+    font-size: 32px;
+    line-height: 40px;
     font-weight: 600;
     letter-spacing: 0;
     color: var(--text);
@@ -44,54 +44,71 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 16px;
-    max-width: 760px;
+    gap: 16px 24px;
+    max-width: 860px;
 }
 
-/* Profile card — Fluent card: surface + stroke, hover surface-2,
-   pressed surface-3. */
+/* A profile is its picture: no card around it, the ring says "this one". */
 .d-who__card {
+    --pic: 112px;
     appearance: none;
     cursor: pointer;
-    width: 140px;
+    width: 152px;
     box-sizing: border-box;
-    padding: 20px 12px 16px;
+    padding: 12px 8px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
-    background: var(--surface);
-    border: 1px solid var(--border);
+    gap: 2px;
+    background: transparent;
+    border: 0;
     border-radius: var(--radius-card);
     color: var(--text);
     font-family: var(--font-ui);
-    transition: background var(--motion-fast), border-color var(--motion-fast);
+    -webkit-tap-highlight-color: transparent;
 }
-.d-who__card:hover:not([disabled]),
-.d-who__card:focus-visible {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-}
-.d-who__card:active:not([disabled]) { background: var(--surface-3); }
 .d-who__card[disabled] { cursor: default; opacity: 0.6; }
 
-/* Avatar wrapper holds the disc + the PIN-lock badge in the corner. */
+/* Picture + the PIN-lock badge in the corner. */
 .d-who__avatar {
     position: relative;
-    width: 56px;
-    height: 56px;
-    margin-bottom: 4px;
-    display: grid;
-    place-items: center;
+    width: var(--pic);
+    height: var(--pic);
+    margin-bottom: 12px;
     flex-shrink: 0;
+    border-radius: 50%;
+    transition: transform 260ms var(--ease-out), box-shadow 200ms ease-out;
 }
+.d-who__card:hover:not([disabled]) .d-who__avatar,
+.d-who__card:focus-visible .d-who__avatar {
+    transform: scale(1.06);
+    box-shadow:
+        0 0 0 4px var(--bg-0),
+        0 0 0 6px oklch(0.66 0.16 var(--hue)),
+        0 16px 40px -12px oklch(0.55 0.18 var(--hue) / 0.55);
+}
+.d-who__card:active:not([disabled]) .d-who__avatar { transform: scale(0.97); }
+
+.d-who__pic {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+}
+.d-who__pic ::deep .d-avatar {
+    width: 100%;
+    height: 100%;
+    font-size: calc(var(--pic) * 0.36);
+}
+/* motion.js flies this picture to the PIN screen and back. */
+.d-who__pic.is-picked { view-transition-name: vt-avatar; }
 
 .d-who__pin-badge {
     position: absolute;
-    bottom: 0;
-    right: -2px;
-    width: 20px;
-    height: 20px;
+    bottom: 2px;
+    right: 2px;
+    width: 28px;
+    height: 28px;
     box-sizing: border-box;
     border-radius: 50%;
     background: var(--surface);
@@ -107,9 +124,9 @@
 }
 
 .d-who__name {
-    max-width: 116px;
-    font-size: 14px;
-    line-height: 20px;
+    max-width: 100%;
+    font-size: 16px;
+    line-height: 22px;
     font-weight: 600;
     color: var(--text);
     overflow: hidden;
@@ -124,24 +141,18 @@
     color: var(--text-dim);
 }
 
-/* PIN entry takes over the gate: a centred Fluent dialog card around the
-   keypad (PinKeypad brings no chrome of its own). */
-.d-who__pin {
-    width: 100%;
-    display: grid;
-    place-items: center;
+/* PIN step: the picked profile's colour comes up behind the keypad. */
+.d-who::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(70% 60% at 50% 22%, oklch(0.55 0.17 var(--hue) / 0.34), transparent);
+    opacity: 0;
+    transition: opacity 400ms ease-out;
 }
-
-.d-who__pin-card {
-    width: 344px;
-    max-width: 100%;
-    box-sizing: border-box;
-    padding: 32px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    box-shadow: var(--shadow-16);
-}
+.d-who.is-pin::before { opacity: 1; }
 
 .d-who__msg {
     max-width: 480px;
@@ -187,12 +198,10 @@
 @media (max-width: 639px) {
     .d-who { gap: 24px; }
     .d-who__grid { gap: 12px; }
-    .d-who__card { width: 128px; }
-    .d-who__pin-card { padding: 24px 20px; }
+    .d-who__card { --pic: 96px; width: 136px; }
 }
-
-/* NOTE: TV-mode up-scaling (html.tv-mode ...) can't live here — Blazor scoped
-   CSS scopes every selector to this component and can't target a global
-   ANCESTOR class like html.tv-mode (and :global() isn't supported, which broke
-   this stylesheet entirely). Couch-distance scaling lives in the global
-   tokens.css if needed; the base sizes above are fine on a TV. */
+/* Short windows (a TV browser is 540px high): everything on one screen. */
+@media (max-height: 620px) {
+    .d-who { gap: 16px; padding: 16px; }
+    .d-who__card { --pic: 88px; }
+}

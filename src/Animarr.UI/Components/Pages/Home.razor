@@ -8,10 +8,13 @@
 @inject IJSRuntime JS
 @inject Animarr.UI.Services.ServerRegistryState ServerReg
 @inject Animarr.UI.Services.HomeFeedCache FeedCache
+@inject Animarr.UI.Services.HomeFeedLoader FeedLoader
+@inject Animarr.UI.Services.LibraryCache Library
+@inject Animarr.UI.Services.Motion Motion
 
 <PageTitle>Animarr</PageTitle>
 
-@if (_loading)
+@if (_loading && _firstPage)
 {
     @* First load: the boot screen (index.html), continued — same mark, bar
        and caption in the same spot, so splash → boot → Home reads as one
@@ -19,7 +22,8 @@
        one: a thin bar inside the empty catalog looked like "empty library"
        ("после деплоя всегда каталог пустой пишет"). Outside .catalog-page,
        whose z-index would keep it under the tab bar. Later visits paint from
-       HomeFeedCache and skip this. *@
+       HomeFeedCache and skip this; when the app was opened on another page,
+       Home is just the next page and gets a skeleton (below). *@
     <div class="catalog-boot" role="status">
         <BrandMark Size="88" AColor="oklch(0.75 0.14 50)" ExtraClass="catalog-boot__mark" />
         <div class="catalog-boot__bar" aria-hidden="true"></div>
@@ -29,6 +33,19 @@
 
 <div class="catalog-page">
 
+    @if (_loading && !_firstPage)
+    {
+        <div class="m-skeleton" role="status" aria-label="@L["catalog.loading"]">
+            <div class="home-skel__hero" aria-hidden="true">
+                <Skeleton Variant="row" Height="48" />
+                <Skeleton Variant="row" Height="20" />
+                <Skeleton Variant="row" Height="36" />
+            </div>
+            <div class="home-lib__grid" aria-hidden="true">
+                @for (var i = 0; i < 12; i++) { <Skeleton Variant="poster" /> }
+            </div>
+        </div>
+    }
     @if (!_loading)
     {
         @* ── Section stack ─────────────────────────────────────────────
@@ -168,6 +185,7 @@
     /// (IsNew next-up). What <see cref="CatalogContinueHero"/> rotates through.</summary>
     private ContinueWatchItemDto[]  _heroItems      = Array.Empty<ContinueWatchItemDto>();
     private bool   _loading = true;
+    private bool   _firstPage;
     private Guid?  _activeSection;     // TopBar folder pill filter
     private int    _heroInterval = 30;
     /// <summary>Enabled + implemented section keys in the user's order —
@@ -190,6 +208,8 @@
         // Preferences changes (section order editor) re-stack Home live.
         UserCtx.OnChange     += OnUserChanged;
 
+        _firstPage = FeedLoader.FirstPage;
+
         // Hydrate the server registry FIRST. Without this, a cold-start
         // that lands on /home directly (cookie-restored boot bypasses
         // Welcome + Discovery) leaves ServerAddressProvider pointed at the
@@ -203,17 +223,21 @@
         // the last feed at once and refresh it quietly. Re-running the whole
         // load (the full library among it) behind a spinner on every visit
         // made the app look like it restarted.
+        var warm = await FeedLoader.TakeWarmAsync();
         if (FeedCache.TryGet(UserCtx.Me?.User.Id, Animarr.UI.Services.MediaUrl.Base) is { } cached)
         {
             ApplySnapshot(cached);
-            _ = RefreshAsync();
+            if (!warm) _ = RefreshAsync();
             if (_homeSections.Contains("foryou")) _ = LoadForYouAsync();
             return;
         }
 
         var snapshot = await FetchAsync();
-        FeedCache.Store(snapshot);
-        ApplySnapshot(snapshot);
+        Keep(snapshot);
+        // The boot screen (or the skeleton) dissolves into the page.
+        await Motion.RunAsync(() => { ApplySnapshot(snapshot); StateHasChanged(); }, _firstPage ? "boot" : "state");
+        // Signed in (or switched profile) while it loaded — this feed isn't theirs.
+        if (UserCtx.Me?.User.Id is { } me && snapshot.UserId != me) _ = RefreshAsync();
         if (_homeSections.Contains("foryou")) _ = LoadForYouAsync();
     }
 
@@ -239,7 +263,7 @@
         {
             var fresh = await FetchAsync();
             if (_cts.IsCancellationRequested || !fresh.Complete) return;
-            FeedCache.Store(fresh);
+            Keep(fresh);
             await InvokeAsync(() =>
             {
                 if (_cts.IsCancellationRequested) return;
@@ -248,6 +272,14 @@
             });
         }
         catch { /* keep the cached feed */ }
+    }
+
+    /// <summary>Remember a loaded feed for the next visit to Home, and its
+    /// catalog for Library and the title pages.</summary>
+    private void Keep(HomeFeedSnapshot s)
+    {
+        FeedCache.Store(s);
+        if (s.Complete && s.UserId is not null && Library.Items is null) Library.Store(s.AllItems, s.UserId);
     }
 
     /// <summary>The feed on screen — "For you" lands into it later.</summary>
@@ -278,99 +310,22 @@
         ApplyFilter();
     }
 
-    /// <summary>Load everything Home shows. The requests are independent, so
-    /// they run side by side (they used to go one after another).</summary>
+    /// <summary>Load everything Home shows, and say whose it is.</summary>
     private async Task<HomeFeedSnapshot> FetchAsync()
     {
-        var userId = UserCtx.Me?.User.Id;
-        var complete = true;
-
-        async Task<T> Safe<T>(Func<Task<T>> call, T fallback, bool required = false)
+        // On a page load Home starts before the auth probe answers, so Me is
+        // still null here: _bootUserId (the first id the probe reports) is the
+        // session these requests ran under.
+        var startUserId = UserCtx.Me?.User.Id;
+        var s = await FeedLoader.FetchAsync(startUserId, _homeSections.Contains("thisweek"));
+        var userId = startUserId ?? _bootUserId;
+        return s with
         {
-            try { return await call(); }
-            catch
-            {
-                if (required) complete = false;
-                return fallback;
-            }
-        }
-
-        // Continue Watching — v5 hero source of truth. At most 5 in-progress
-        // titles for the current user; empty when nothing's started (Home
-        // falls back to Featured).
-        var continueTask = Safe(() => Api.GetContinueWatchingAsync(take: 5), Array.Empty<ContinueWatchItemDto>());
-        // Next Up — next episode per engaged series. Folds "new episode"
-        // items into the hero and fills the rail under it.
-        var nextUpTask = Safe(() => Api.GetNextUpAsync(take: 12), Array.Empty<ContinueWatchItemDto>());
-        // "This week" — airing events for the current week (rail collapses
-        // when the week is empty).
-        var calendarTask = _homeSections.Contains("thisweek")
-            ? Safe(() => Api.GetCalendarAsync(back: 1, ahead: 7), Array.Empty<CalendarEventDto>())
-            : Task.FromResult(Array.Empty<CalendarEventDto>());
-        var sectionsTask = Safe(() => Api.GetSectionFoldersAsync(), Array.Empty<FolderWatcherDto>(), required: true);
-        var foldersTask  = Safe(() => Api.GetFoldersAsync(), Array.Empty<FolderWatcherDto>());
-        var itemsTask    = Safe(() => Api.GetMediaItemsAsync(new MediaListQuery { Take = 10000, Sort = "title", View = MediaListQuery.CardView }),
-                                Array.Empty<MediaItemDto>(), required: true);
-        // Carousel cadence from server config.
-        var intervalTask = Safe(() => Api.GetAppConfigValueAsync(AppConfigKeys.BackdropIntervalSec), (AppConfigEntryDto?)null);
-
-        await Task.WhenAll(continueTask, nextUpTask, calendarTask,
-                           sectionsTask, foldersTask, itemsTask, intervalTask);
-
-        var weekEnd  = DateTime.Now.Date.AddDays(7);
-        var thisWeek = calendarTask.Result
-            .Where(e => e.AiringAtUtc.ToLocalTime().Date < weekEnd)
-            .OrderBy(e => e.AiringAtUtc)
-            .ToArray();
-
-        var sections = sectionsTask.Result.OrderBy(f => f.Label).ToList();
-
-        // Section → child-folder-id map, built right with the sections — NOT
-        // in OnAfterRenderAsync (see git history: lifecycle race left the map
-        // empty forever and folder pills filtered to zero). A failed folder
-        // load degrades the section filter to a no-op.
-        var childIds = new Dictionary<Guid, HashSet<Guid>>();
-        if (foldersTask.Result.Length > 0)
-        {
-            foreach (var sec in sections)
-            {
-                var ids = foldersTask.Result
-                    .Where(f => f.ParentSectionId == sec.Id)
-                    .Select(f => f.Id)
-                    .ToHashSet();
-                ids.Add(sec.Id);
-                childIds[sec.Id] = ids;
-            }
-        }
-
-        // De-duplication: collapse by Id first (defensive), then by
-        // (lowercased trimmed Title, Year) so the block never shows the
-        // same logical title twice.
-        var allItems = itemsTask.Result
-            .GroupBy(m => m.Id)
-            .Select(g => g.First())
-            .GroupBy(m => (m.Title?.Trim().ToLowerInvariant() ?? "", m.Year))
-            .Select(g => g.First())
-            .ToList();
-
-        // Featured hero pool: everything with fanart, best-rated first.
-        // The top-5 cut happens per folder in ApplyFilter — cutting here
-        // (library-wide) left most folder views without a hero.
-        var featuredPool = allItems
-            .Where(m => !string.IsNullOrEmpty(m.FanartPath))
-            .OrderByDescending(m => m.Rating ?? 0)
-            .ThenByDescending(m => m.RatingCount ?? 0)
-            .ToList();
-
-        var heroInterval = int.TryParse(intervalTask.Result?.Value, out var iv) ? iv : _heroInterval;
-
-        // A profile switch mid-load would tag one user's feed with another's id.
-        if (userId != UserCtx.Me?.User.Id) complete = false;
-
-        return new HomeFeedSnapshot(
-            userId, Animarr.UI.Services.MediaUrl.Base, complete,
-            continueTask.Result, nextUpTask.Result, _forYou, thisWeek,
-            sections, childIds, allItems, featuredPool, heroInterval);
+            UserId = userId,
+            ForYou = _forYou,
+            // A profile switch mid-load would tag one user's feed with another's id.
+            Complete = s.Complete && userId == UserCtx.Me?.User.Id,
+        };
     }
 
     /// <summary>Recompute the render stack from the stored preference —
@@ -383,8 +338,26 @@
             .ToList();
     }
 
+    /// <summary>First user id known to this Home — see <see cref="FetchAsync"/>.</summary>
+    private Guid? _bootUserId;
+
     private void OnUserChanged()
     {
+        if (UserCtx.Me?.User.Id is { } me)
+        {
+            _bootUserId ??= me;
+            if (_snapshot is { } s && s.UserId != me)
+            {
+                // Loaded before the probe answered: now it has an owner, so
+                // the next visit can paint from it. Anything else on screen
+                // belongs to nobody / another profile (the device default
+                // signed in meanwhile) — load this user's.
+                if (s.UserId is null && s.Complete && me == _bootUserId)
+                    Keep(_snapshot = s with { UserId = me });
+                else
+                    _ = RefreshAsync();
+            }
+        }
         RebuildHomeSections();
         StateHasChanged();
     }

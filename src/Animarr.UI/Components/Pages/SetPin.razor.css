@@ -1,45 +1,49 @@
-/* Blocking "Set a PIN" step on the AuthLayout backdrop: one centred Fluent
-   dialog card around <PinKeypad>, a short why-line, and Sign out as the
-   only way out. */
+/* Blocking "Set a PIN" step on the AuthLayout backdrop: the two-step
+   indicator, <PinKeypad>, a short why-line, and Sign out as the only
+   way out. Same bare page as the PIN step of Switch.razor. */
 .d-setpin {
     position: relative;
     z-index: 2;   /* above AuthLayout's fixed backdrop layers */
     min-height: 100dvh;
     display: grid;
     place-items: center;
-    padding: 40px 16px;
+    padding: 24px 16px;
     box-sizing: border-box;
 }
 
-.d-setpin__card {
-    width: 360px;
+.d-setpin__body {
+    width: 340px;
     max-width: 100%;
-    box-sizing: border-box;
-    padding: 28px 32px 20px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 20px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    box-shadow: var(--shadow-16);
+    gap: clamp(10px, 2.4dvh, 20px);
+    animation: m-rise 420ms var(--ease-out);
 }
 
-.d-setpin__brand {
-    width: 100%;
+.d-setpin__steps {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    gap: 6px;
 }
-
 .d-setpin__step {
-    font-family: var(--font-ui);
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--text-dim);
-    font-variant-numeric: tabular-nums;
+    position: relative;
+    width: 32px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--ink-3);
+    overflow: hidden;
 }
+.d-setpin__step::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--accent-hi);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 320ms var(--ease-out);
+}
+.d-setpin__step.is-on::after { transform: none; }
 
 .d-setpin__why {
     margin: 0;
@@ -48,16 +52,5 @@
     line-height: 16px;
     color: var(--text-dim);
     text-align: center;
-}
-
-.d-setpin__foot {
-    width: 100%;
-    display: flex;
-    justify-content: center;
-    padding-top: 4px;
-    border-top: 1px solid var(--border);
-}
-
-@media (max-width: 639px) {
-    .d-setpin__card { padding: 24px 20px 16px; }
+    text-wrap: balance;
 }

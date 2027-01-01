@@ -34,6 +34,9 @@
 @inject ServerAddressProvider ServerAddr
 @inject ServerRegistryState ServerReg
 @inject DeviceProfilesState DeviceProfiles
+@inject LibraryCache Library
+@inject HomeFeedLoader HomeFeed
+@inject IdentificationFeed Identification
 
 @using Microsoft.AspNetCore.SignalR.Client
 
@@ -71,7 +74,10 @@
         }
     }
 
-    <main class="animarr-main">
+    @* Keyed by the boot language: a page doesn't re-render when its layout
+       does, so a pack swapped after the page painted left it half-translated
+       (an English menu around a Russian page). *@
+    <main class="animarr-main" @key="_bodyKey">
         @Body
     </main>
 
@@ -114,8 +120,10 @@
     private bool _navDrawerOpen;
     private bool _everywhereBackdropStarted;
     private HubConnection? _hub;
-    private HubConnection? _identHub;
+    private IAsyncDisposable? _identHub;
     private string[] _folderNames = Array.Empty<string>();
+    /// <summary>Bumped when boot swaps the language pack — remounts the page.</summary>
+    private int _bodyKey;
     private readonly List<ToastInfo> _toasts = new();
     private const int ToastAutoDismissMs = 4000;
     private IReadOnlyList<LLMStatusPopup.RecentItem> _recentIdentifications = Array.Empty<LLMStatusPopup.RecentItem>();
@@ -165,7 +173,7 @@
     {
         var t = Animarr.UI.Services.MediaUrl.NeedsToken ? Animarr.UI.Services.MediaUrl.Token : null;
         try { await JS.InvokeVoidAsync("animarrSetMediaToken", t); }
-        catch { /* player script not loaded yet — apiUrl reads it on the next call */ }
+        catch { }
     }
 
     /// <summary>Base or token changed — re-render (image URLs) and keep JS in sync.</summary>
@@ -194,6 +202,9 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
+
+        // Opened on another page: Home, when it comes, isn't the app starting.
+        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Length > 0) HomeFeed.FirstPage = false;
 
         // 1. Bridge active server URL to JS + MediaUrl helper.
         //    HttpClient.BaseAddress is a placeholder (set once at boot for
@@ -225,9 +236,10 @@
         //    preferences (UserContextState fires them together). The device
         //    state the gates below need is cookie-scoped server-side and
         //    independent of the client-side auth state, so fetch it in the
-        //    same round trip instead of after.
-        var deviceStateTask = DeviceProfiles.RefreshAsync();
-        await UserCtx.LoadAsync();
+        //    same round trip instead of after. Both were just read when we come
+        //    from the PIN or sign-in page.
+        var deviceStateTask = DeviceProfiles.GetRecentAsync();
+        if (!UserCtx.JustRefreshed) await UserCtx.LoadAsync();
 
         // 2-pre. Device gates (default profile / "Who's watching" picker /
         //    mandatory PIN). May sign in as the device default, or leave for
@@ -301,24 +313,24 @@
     /// <summary>Boot step 2a — apply the user's interface language.</summary>
     private async Task ApplyLanguageAsync()
     {
-        // 2a. Apply user's saved interface language. Web.Client preloads "en"
-        //     at boot in its own Program.cs; Animarr.App (MAUI) does NOT,
-        //     so on MAUI the dict is empty for the first render and any
-        //     L["nav.catalog"] returns the raw key. Always seed with "en"
-        //     here so MAUI gets readable labels even when the user's pref
-        //     is null/"en". Loc.LoadAsync transparently falls back to
-        //     en.json if a non-English pack file is missing.
-        // The client Program.cs already booted the pack cached from last
-        // session; only (re)load when the server's stored pref differs — e.g.
-        // changed on another device, or a first-ever boot with an empty cache
-        // (LoadAsync falls back to en.json for missing packs, so English is
-        // still the floor). Then cache the resolved language so the NEXT boot
-        // paints it directly, with no English flash.
-        var prefLang = UserCtx.Preferences?.Language;
-        var wantLang = string.IsNullOrEmpty(prefLang) ? "en" : prefLang;
+        // 2a. Both hosts booted a pack already (the one cached from last
+        //     session, else the device's language — Program.cs / Routes). Only
+        //     (re)load when the server's stored pref differs, e.g. changed on
+        //     another device. Nobody signed in, or the prefs didn't load: keep
+        //     what's on screen (it used to fall to English and cache that).
+        //     Then cache the resolved language so the NEXT boot paints it
+        //     directly, with no flash of another one.
+        if (UserCtx.Preferences is not { } langPrefs) return;
+        var wantLang = string.IsNullOrEmpty(langPrefs.Language) ? "en" : langPrefs.Language;
         if (Loc.CurrentLanguage != wantLang)
         {
+            var before = Loc.CurrentLanguage;
             try { await Loc.LoadAsync(wantLang); } catch { /* keys-as-values fallback */ }
+            if (Loc.CurrentLanguage != before)
+            {
+                _bodyKey++;
+                StateHasChanged();
+            }
         }
         try { await JS.InvokeVoidAsync("localStorage.setItem", "animarr-lang", Loc.CurrentLanguage); } catch { }
     }
@@ -538,7 +550,7 @@
     {
         try
         {
-            var sections = await Api.GetSectionFoldersAsync();
+            var sections = await Library.GetSectionsAsync();
             _folderNames = sections
                 .OrderBy(f => f.Label)
                 .Select(f => f.Label)
@@ -571,14 +583,11 @@
     /// the queue rarely exceeds ~50 rows in practice.</summary>
     private async Task StartIdentificationHubAsync()
     {
-        var hubUri = ServerAddr.HubUri(Nav.Uri, ApiRoutes.HubIdentification);
-        _identHub = Animarr.UI.Services.AnimarrHub.Build(hubUri);
-        _identHub.On<IdentificationProgressEnvelope>(IdentificationHubMethods.QueueChanged, _ =>
-        {
-            InvokeAsync(QueueIdentificationRefresh);
-        });
-        try { await _identHub.StartAsync(); } catch { }
+        Identification.QueueChanged += OnIdentificationQueueChanged;
+        _identHub = await Identification.ConnectAsync();
     }
+
+    private void OnIdentificationQueueChanged() => InvokeAsync(QueueIdentificationRefresh);
 
     /// <summary>Trailing window that folds a burst of QueueChanged pings into
     /// one refetch (a job raises several; older servers sent up to 20 per event).</summary>
@@ -626,7 +635,7 @@
         Animarr.UI.Services.MediaUrl.SetBase(apiBase);
         // Also publish to JS; backdrop.js + animarr-player.js use this when
         // they construct absolute fetch URLs outside the HttpClient pipeline.
-        // animarrSetApiBase (defined in animarr-player.js) checks whether
+        // animarrSetApiBase (defined in player-boot.js) checks whether
         // the page is HTTPS while the api base is HTTP — that's the MAUI
         // BlazorWebView scenario where the virtual host forces HTTPS but
         // the LAN server is plain HTTP. In that case the helper rewrites
@@ -687,6 +696,7 @@
         Nav.LocationChanged -= OnLocationChangedCloseDrawer;
         ServerReg.OnChange -= ApplyServerBase;
         if (_hub is not null) await _hub.DisposeAsync();
+        Identification.QueueChanged -= OnIdentificationQueueChanged;
         if (_identHub is not null) await _identHub.DisposeAsync();
         if (_everywhereBackdropStarted)
             try { await JS.InvokeVoidAsync("stopBackdrop"); } catch { }

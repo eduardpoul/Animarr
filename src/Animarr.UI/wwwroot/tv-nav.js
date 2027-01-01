@@ -650,6 +650,10 @@
         /// rendered — the navigation-time scrollMainToTop fires BEFORE the
         /// async data arrives, so a Blazor-side call after load is the reliable
         /// belt-and-suspenders reset.
-        scrollToTop() { scrollMainToTop(); },
+        /// Not on Back: motion.js is returning the page to where it was left.
+        scrollToTop() {
+            if (window.animarrMotion && window.animarrMotion.isRestoring()) return;
+            scrollMainToTop();
+        },
     };
 })();

@@ -28,27 +28,30 @@
 @inject NavigationManager Nav
 @inject UserContextState UserCtx
 @inject DeviceProfilesState DeviceProfiles
+@inject HomeFeedLoader FeedLoader
+@inject Motion Motion
 
 <PageTitle>Animarr</PageTitle>
 
-<div class="d-who">
+@* The page takes on the colour of the profile being entered. *@
+<div class="@($"d-who{(_pinTarget is null ? "" : " is-pin")}")" style="--hue: @(_picked?.AvatarHue ?? 0)">
     @if (_pinTarget is { } pt)
     {
-        <div class="d-who__pin">
-            <div class="d-who__pin-card">
-                <PinKeypad UserName="@pt.Name"
-                           MinLength="@_min" MaxLength="@_max"
-                           Busy="@_busy"
-                           Error="@_pinError"
-                           OnSubmit="OnPinSubmitAsync"
-                           OnCancel="OnPinCancel"
-                           OnForgot="OnForgot" />
-            </div>
-        </div>
+        <PinKeypad UserName="@pt.Name"
+                   MinLength="@_min" MaxLength="@_max"
+                   Busy="@_busy" Success="@_success"
+                   Error="@_pinError"
+                   OnSubmit="OnPinSubmitAsync"
+                   OnCancel="OnPinCancelAsync"
+                   OnForgot="OnForgot">
+            <Picture>
+                <Avatar Name="@pt.Name" HueOverride="pt.AvatarHue" ImagePath="@pt.AvatarPath" Size="xl" />
+            </Picture>
+        </PinKeypad>
     }
     else
     {
-        <header class="d-who__head">
+        <header class="d-who__head m-rise">
             <BrandMark Size="40" />
             <h1 class="d-who__title">@L["switch.title"]</h1>
         </header>
@@ -60,18 +63,21 @@
         else
         {
             <div class="d-who__grid" role="list">
-                @foreach (var p in _profiles)
+                @for (var i = 0; i < _profiles.Count; i++)
                 {
-                    var prof = p;
-                    <button type="button" class="d-who__card tv-focus" role="listitem"
+                    var prof = _profiles[i];
+                    <button type="button" class="d-who__card m-rise tv-focus" role="listitem"
+                            @key="prof.Id" style="--i: @(i + 1); --hue: @prof.AvatarHue"
                             disabled="@_busy" title="@prof.Name"
                             @onclick="@(() => OnPickAsync(prof))">
                         <span class="d-who__avatar">
-                            <Avatar Name="@prof.Name" HueOverride="prof.AvatarHue"
-                                    ImagePath="@prof.AvatarPath" Size="lg" />
+                            <span class="@($"d-who__pic{(prof.Id == _picked?.Id ? " is-picked" : "")}")">
+                                <Avatar Name="@prof.Name" HueOverride="prof.AvatarHue"
+                                        ImagePath="@prof.AvatarPath" Size="xl" />
+                            </span>
                             <span class="@($"d-who__pin-badge {(prof.HasPin ? "" : "d-who__pin-badge--key")}")"
                                   aria-label="@(prof.HasPin ? L["switch.pin_required_aria"] : L["switch.password_required_aria"])">
-                                <DIcon Name="@(prof.HasPin ? "lock" : "key")" Size="12" />
+                                <DIcon Name="@(prof.HasPin ? "lock" : "key")" Size="14" />
                             </span>
                         </span>
                         <span class="d-who__name">@prof.Name</span>
@@ -87,7 +93,7 @@
                 </div>
             }
 
-            <footer class="d-who__foot">
+            <footer class="d-who__foot m-rise" style="--i: @(_profiles.Count + 1)">
                 <div class="d-who__default">
                     <Toggle Checked="@_defaultOn" CheckedChanged="OnDefaultToggledAsync"
                             Disabled="@_busy" Label="@L["switch.default_label"]" />
@@ -118,7 +124,11 @@
     private List<DeviceProfileDto> _profiles = new();
     private bool _loading = true;
     private bool _busy;
+    private bool _success;
     private DeviceProfileDto? _pinTarget;
+    // The card whose picture flies to the PIN screen — and back on Cancel,
+    // hence not the same as _pinTarget.
+    private DeviceProfileDto? _picked;
     private string? _pinError;
     private string? _error;
     private bool _defaultOn;
@@ -148,7 +158,7 @@
         if (!firstRender) return;
         if (!UserCtx.Loaded) await UserCtx.LoadAsync();
 
-        var state = await DeviceProfiles.RefreshAsync();
+        var state = await DeviceProfiles.GetRecentAsync();
         if (state is null)
         {
             // Server predates per-device profiles — nothing to pick from.
@@ -195,8 +205,10 @@
 
         if (prof.HasPin)
         {
-            _pinTarget = prof;
+            _picked = prof;
             _pinError = null;
+            StateHasChanged();
+            await Motion.RunAsync(() => { _pinTarget = prof; StateHasChanged(); });
             return;
         }
 
@@ -255,10 +267,16 @@
         StateHasChanged();
     }
 
-    private void OnPinCancel()
+    private Task OnPinCancelAsync()
     {
-        _pinTarget = null;
-        _pinError = null;
+        // Accepted already — the session has changed, there is nothing to cancel.
+        if (_success) return Task.CompletedTask;
+        return Motion.RunAsync(() =>
+        {
+            _pinTarget = null;
+            _pinError = null;
+            StateHasChanged();
+        });
     }
 
     private void OnForgot()
@@ -294,23 +312,40 @@
     private async Task FinishAsync()
     {
         _busy = true;
+        _success = true;
         StateHasChanged();
-        try
-        {
-            if (_defaultOn)
-                await Api.SetDeviceDefaultAsync(new SetDeviceDefaultRequest(true));
-            else if (DeviceProfiles.State?.DefaultUserId is not null)
-                await Api.SetDeviceDefaultAsync(new SetDeviceDefaultRequest(false));
-        }
-        catch { /* the switch itself succeeded; the default can be fixed in Settings */ }
 
-        await UserCtx.RefreshMeAsync();
-        await DeviceProfiles.RefreshAsync();
-        await DeviceProfiles.MarkGatePassedAsync();
-        _pinTarget = null;
+        await Task.WhenAll(
+            UserCtx.RefreshMeAsync(),
+            UpdateDeviceAsync(),
+            DeviceProfiles.MarkGatePassedAsync());
+        // Home opens on its content: give its feed a moment to arrive while the
+        // dots are green. A slow server isn't waited for — Home picks up the
+        // same request.
+        await Task.WhenAny(FeedLoader.WarmAsync(), Task.Delay(1200));
+
         // Soft nav: MainLayout mounts fresh for "/" and re-applies the new
         // profile's language / theme / accent.
         Nav.NavigateTo("/", replace: true);
+    }
+
+    /// <summary>Apply the default toggle when it has something to change; its
+    /// answer is the fresh device state, so there is no second request.</summary>
+    private async Task UpdateDeviceAsync()
+    {
+        if (_defaultOn || DeviceProfiles.State?.DefaultUserId is not null)
+        {
+            try
+            {
+                if (await Api.SetDeviceDefaultAsync(new SetDeviceDefaultRequest(_defaultOn)) is { } state)
+                {
+                    DeviceProfiles.Apply(state);
+                    return;
+                }
+            }
+            catch { /* the switch itself succeeded; the default can be fixed in Settings */ }
+        }
+        await DeviceProfiles.RefreshAsync();
     }
 
     private async Task ReloadAsync()

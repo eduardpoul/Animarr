@@ -18,6 +18,7 @@
 @inject NavigationManager Nav
 @inject UserContextState UserCtx
 @inject DeviceProfilesState DeviceProfiles
+@inject HomeFeedLoader FeedLoader
 
 <PageTitle>Animarr</PageTitle>
 
@@ -28,28 +29,34 @@
     }
     else
     {
-        <div class="d-setpin__card">
-            <header class="d-setpin__brand">
-                <BrandMark Size="32" />
-                <span class="d-setpin__step">@L.Get("setpin.step_fmt", _repeat ? 2 : 1)</span>
-            </header>
+        <div class="d-setpin__body">
+            @* Two bars: the second fills when the PIN is being repeated. *@
+            <div class="d-setpin__steps" role="img" aria-label="@L.Get("setpin.step_fmt", _repeat ? 2 : 1)">
+                <span class="d-setpin__step is-on"></span>
+                <span class="@($"d-setpin__step{(_repeat ? " is-on" : "")}")"></span>
+            </div>
 
             <PinKeypad Title="@(_repeat ? L["setpin.repeat_title"] : L.Get("setpin.title_fmt", _name))"
                        Subtitle="@(_repeat ? L["setpin.repeat_sub"] : L["setpin.sub"])"
                        MinLength="@_min" MaxLength="@_max"
                        ShowCancel="false"
-                       Busy="@_busy"
+                       Busy="@_busy" Success="@_success"
                        Error="@_error"
                        ResetToken="@_resetToken"
-                       OnSubmit="OnSubmitAsync" />
+                       OnSubmit="OnSubmitAsync">
+                <Picture>
+                    @if (UserCtx.Me?.User is { } user)
+                    {
+                        <Avatar Name="@user.Name" HueOverride="user.AvatarHue" ImagePath="@user.AvatarPath" Size="xl" />
+                    }
+                </Picture>
+            </PinKeypad>
 
             <p class="d-setpin__why">@L["setpin.why"]</p>
 
-            <div class="d-setpin__foot">
-                <Btn Variant="flat" Disabled="@_busy" OnClick="SignOutAsync">
-                    <DIcon Name="logout" Size="16" /> @L["profile.sign_out"]
-                </Btn>
-            </div>
+            <Btn Variant="flat" Disabled="@_busy" OnClick="SignOutAsync">
+                <DIcon Name="logout" Size="16" /> @L["profile.sign_out"]
+            </Btn>
         </div>
     }
 </div>
@@ -57,6 +64,7 @@
 @code {
     private bool _ready;
     private bool _busy;
+    private bool _success;
     private bool _repeat;
     private string? _first;
     private string? _error;
@@ -74,7 +82,7 @@
             return;
         }
 
-        var state = await DeviceProfiles.RefreshAsync();
+        var state = await DeviceProfiles.GetRecentAsync();
         // Older server (no per-device PINs) or the PIN already exists (set in
         // another tab, or a stale bookmark): nothing to do here.
         if (state is null || state.CurrentUserHasPin)
@@ -120,6 +128,10 @@
         {
             // WrongPin = a PIN appeared meanwhile (another tab) — either way the
             // profile is protected now; the root re-checks.
+            _success = true;
+            StateHasChanged();
+            // Home's feed loads meanwhile; Home waits for the rest of it.
+            _ = FeedLoader.WarmAsync();
             var state = await DeviceProfiles.RefreshAsync();
             await DeviceProfiles.MarkGatePassedAsync();
             if (UserCtx.Me is { } me && state?.CurrentUserHasPin == true)

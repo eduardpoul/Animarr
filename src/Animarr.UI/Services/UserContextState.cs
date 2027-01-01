@@ -38,6 +38,14 @@ public sealed class UserContextState
     public bool Loaded { get; private set; }
 
     public bool IsAuthenticated => Me is not null;
+
+    private DateTime _meAt;
+
+    /// <summary>Identity + preferences were read moments ago (a sign-in or a
+    /// profile switch just did it) — the shell mounting next needn't ask again.</summary>
+    public bool JustRefreshed => Loaded && AuthStatus is not null && Me is not null && Preferences is not null
+        && DateTime.UtcNow - _meAt < TimeSpan.FromSeconds(10);
+
     public bool Can(Func<PermissionsDto, bool> selector) =>
         Me is not null && selector(Me.Permissions);
 
@@ -82,6 +90,7 @@ public sealed class UserContextState
             // (success or failure) so spinners can stop.
         }
         Loaded = true;
+        _meAt = DateTime.UtcNow;
         OnChange?.Invoke();
     }
 
@@ -103,6 +112,7 @@ public sealed class UserContextState
                 AuthStatus = AuthStatus is null
                     ? new AuthStatusDto(false, true)
                     : new AuthStatusDto(AuthStatus.SetupRequired, true, AuthStatus.UserCount);
+                _meAt = DateTime.UtcNow;
             }
         }
         catch { }

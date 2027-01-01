@@ -18,6 +18,18 @@
     from { opacity: 0; } to { opacity: 1; }
 }
 
+.d-pin-card {
+    width: 360px;
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+    padding: 24px 20px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-modal);
+    box-shadow: var(--shadow-64);
+    animation: m-rise 260ms var(--ease-out);
+}
+
 /* ── Account header ("Your info") ────────────────────────── */
 .ps-hero {
     display: flex;

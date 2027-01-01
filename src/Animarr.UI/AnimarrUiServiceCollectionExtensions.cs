@@ -56,6 +56,13 @@ public static class AnimarrUiServiceCollectionExtensions
         services.AddScoped<ServerRegistryState>();
         // Last Home feed — instant repaint when navigating back to Home.
         services.AddScoped<HomeFeedCache>();
+        services.AddScoped<HomeFeedLoader>();
+        // The catalog as last loaded — Library repaints from it, a title page
+        // opens on it before its own request answers.
+        services.AddScoped<LibraryCache>();
+        // One identification-hub connection for everything that listens to it.
+        services.AddScoped<IdentificationFeed>();
+        services.AddScoped<Motion>();
         return services;
     }
 }

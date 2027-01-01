@@ -1,0 +1,43 @@
+/* Sizes follow MediaDetailHero.razor.css and .md-episode-grid, so nothing
+   moves when the real blocks arrive. */
+.mds-hero {
+    height: clamp(480px, 75vh, 720px);
+    margin: calc(-1 * var(--main-pad-top)) 0 var(--space-7);
+    padding-bottom: 96px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-end;
+    gap: 28px;
+}
+.mds-poster { width: 200px; aspect-ratio: 2 / 3; flex-shrink: 0; }
+.mds-poster ::deep .d-skel,
+.mds-ep ::deep .d-skel { height: 100%; border-radius: var(--radius-card); }
+.mds-title {
+    flex: 1;
+    min-width: 0;
+    max-width: 440px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.mds-title ::deep .d-skel:nth-child(2) { width: 70%; }
+.mds-title ::deep .d-skel:nth-child(3) { width: 200px; }
+
+.mds-tabs { display: flex; gap: 12px; margin-bottom: 24px; }
+.mds-tabs ::deep .d-skel { width: 110px; }
+.mds-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 16px;
+}
+.mds-ep { aspect-ratio: 16 / 9; }
+
+@media (max-width: 959px) {
+    .mds-hero { height: clamp(400px, 54vh, 520px); margin-top: 0; padding-bottom: 56px; gap: 16px; }
+    .mds-poster { width: 150px; }
+}
+@media (max-width: 639px) {
+    .mds-hero { flex-direction: column; align-items: flex-start; justify-content: flex-end; }
+    .mds-title { flex: 0 0 auto; width: 100%; }
+    .mds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}

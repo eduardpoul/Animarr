@@ -164,3 +164,21 @@
     grid-auto-rows: auto;
     overflow: visible;
 }
+
+/* Skeleton: the hero's height (MediaDetailHero.razor.css), then the grid. */
+.home-skel__hero {
+    height: clamp(480px, 75vh, 720px);
+    margin: calc(-1 * var(--main-pad-top)) 0 var(--space-7);
+    padding-bottom: 96px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 16px;
+}
+.home-skel__hero ::deep .d-skel { max-width: 440px; }
+.home-skel__hero ::deep .d-skel:nth-child(2) { max-width: 320px; }
+.home-skel__hero ::deep .d-skel:nth-child(3) { max-width: 160px; }
+@media (max-width: 959px) {
+    .home-skel__hero { height: clamp(400px, 54vh, 520px); margin-top: 0; padding-bottom: 56px; }
+}

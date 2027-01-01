@@ -140,6 +140,7 @@
     width: 200px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
+    background: var(--surface-3) center / cover no-repeat;
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-28);
     flex-shrink: 0;
@@ -240,6 +241,14 @@
     gap: 8px;
     flex-wrap: wrap;
     margin-top: 8px;
+}
+
+.d-mdhero__cta-skel {
+    width: 200px;
+    height: 40px;
+    border-radius: var(--radius-ctrl);
+    background: var(--ink-3);
+    animation: m-fade 200ms ease-out 120ms backwards;
 }
 
 /* Secondary hero actions: Fluent "subtle on media" — acrylic-dark glass so

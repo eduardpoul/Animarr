@@ -1,6 +1,6 @@
 /* AuthLayout — full-bleed shell for unauthenticated pages (Welcome, Login,
-   Setup, Discovery, Pair, PairConfirm, Switch). Fluent 2: a plain page
-   background; each page centres its own sign-in card on top of it. */
+   Setup, Discovery, Pair, PairConfirm, Switch): soft light in the accent
+   colour drifting behind the page's own card or picker. */
 
 .d-auth-shell {
     position: relative;
@@ -18,7 +18,33 @@
     z-index: 0;
     pointer-events: none;
     background: var(--bg-0);
+    overflow: hidden;
 }
+
+/* Two lights. Plain radial gradients moved by transform alone: the browser
+   paints each once and only slides the finished layer. */
+.d-auth-shell__backdrop::before,
+.d-auth-shell__backdrop::after {
+    content: '';
+    position: absolute;
+    width: 90vmax;
+    height: 90vmax;
+    border-radius: 50%;
+}
+.d-auth-shell__backdrop::before {
+    top: -46vmax;
+    left: -22vmax;
+    background: radial-gradient(closest-side, color-mix(in oklch, var(--accent) 34%, transparent), transparent);
+    animation: d-auth-drift-a 26s ease-in-out infinite alternate;
+}
+.d-auth-shell__backdrop::after {
+    right: -30vmax;
+    bottom: -52vmax;
+    background: radial-gradient(closest-side, oklch(0.55 0.13 calc(var(--accent-hue) + 70) / 0.24), transparent);
+    animation: d-auth-drift-b 32s ease-in-out infinite alternate;
+}
+@keyframes d-auth-drift-a { to { transform: translate(16vmax, 9vmax) scale(1.12); } }
+@keyframes d-auth-drift-b { to { transform: translate(-18vmax, -10vmax) scale(0.92); } }
 
 /* Retired film-grain decoration — `.film-grain` is a global no-op now;
    the layer only keeps its stacking slot. */

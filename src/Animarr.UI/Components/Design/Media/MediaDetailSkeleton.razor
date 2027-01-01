@@ -1,0 +1,43 @@
+@*
+    What a title page shows before its data: the same blocks in the same
+    places. Hero="true" stands in for the whole page (opened by a link, nothing
+    known yet); otherwise it fills the body under a hero that is already real.
+*@
+
+@if (Hero)
+{
+    <section class="mds-hero m-skeleton" role="status" aria-label="@L["catalog.loading"]">
+        <div class="mds-poster"><Skeleton Variant="plain" /></div>
+        <div class="mds-title">
+            <Skeleton Variant="row" Height="40" />
+            <Skeleton Variant="row" Height="20" />
+            <Skeleton Variant="row" Height="40" />
+        </div>
+    </section>
+}
+else if (Episodes)
+{
+    <div class="m-skeleton" aria-hidden="true">
+        <div class="mds-tabs">
+            <Skeleton Variant="row" Height="32" />
+            <Skeleton Variant="row" Height="32" />
+        </div>
+        <div class="mds-grid">
+            @for (var i = 0; i < 8; i++)
+            {
+                <div class="mds-ep"><Skeleton Variant="plain" /></div>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="m-skeleton" aria-hidden="true"><Skeleton Variant="row" Height="@Height" /></div>
+}
+
+@code {
+    [Parameter] public bool Hero { get; set; }
+    [Parameter] public bool Episodes { get; set; }
+    /// <summary>Plain block (a card) of this height.</summary>
+    [Parameter] public int Height { get; set; } = 96;
+}

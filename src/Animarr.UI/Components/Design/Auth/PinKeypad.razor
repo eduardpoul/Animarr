@@ -1,88 +1,80 @@
 @*
-    PinKeypad — numeric keypad for a 4–6 digit profile PIN, Fluent 2.
-    Spec: multi-server-flow.html lines 430-462 (the C2 frame).
+    PinKeypad — numeric keypad for a 4–6 digit profile PIN.
 
-    Layout:
-        ┌─────────────────────────┐
-        │   Sign in as {name}     │
-        │   Enter your PIN        │
-        │      ●  ●  ○  ○         │   (one dot per typed digit, min 4)
-        │        1  2  3          │
-        │        4  5  6          │
-        │        7  8  9          │
-        │       OK  0   ⌫         │
-        │     Wrong PIN message   │   (red, only when Error set)
-        │  Forgot PIN? · Cancel   │
-        └─────────────────────────┘
+    Layout (top to bottom): picture, title, one message line, dots, keys,
+    links. The message line has a fixed height and shows either the subtitle
+    or the error, so nothing below it ever moves — a key must not slide out
+    from under the finger that is about to press it.
+
+        1  2  3
+        4  5  6
+        7  8  9
+        ⌫  0  ✓
 
     Presentational: owns the digit buffer and fires OnSubmit(pin) when the
-    user presses OK / Enter with MinLength+ digits, or types the MaxLength-th
-    digit (auto-advance). The parent verifies (on the server) and sets Error.
-    Variable length means the keypad can't know a PIN is complete at 4, so
-    OK is the normal submit; 6 digits submit on their own.
+    user presses ✓ / Enter with MinLength+ digits, or types the MaxLength-th
+    digit (auto-advance). The parent verifies (on the server) and sets Error
+    or Success. Variable length means the keypad can't know a PIN is complete
+    at 4, so ✓ is the normal submit; trying at every length would burn the
+    server's attempt limit.
 
-    Accessibility: aria-labels on every key, 56px targets for touch + TV
-    remote. Real keyboard: digits push, Backspace pops, Enter submits,
-    Escape cancels (when cancel is allowed).
+    Accessibility: aria-labels on every key. Real keyboard: digits push,
+    Backspace pops, Enter submits, Escape cancels (when cancel is allowed).
+    Keys are aria-disabled, never `disabled`: a disabled button drops the
+    focus, and a TV remote would lose its place after every attempt.
 
-    Error animation: when Error changes to a new non-null value the dots row
-    shakes once and the buffer clears so the user can retype immediately.
+    Error: the dots turn red and shake once, then empty for the next try.
 *@
 
-<div class="d-pin" role="dialog" aria-modal="true" aria-label="@TitleText"
+<div class="@RootCssClass" role="dialog" aria-modal="true" aria-label="@TitleText"
      tabindex="0" @ref="_root" @onkeydown="OnKeyDown"
      @onfocus="@(() => _rootFocused = true)" @onblur="@(() => _rootFocused = false)">
-    <div class="d-pin__title">@TitleText</div>
-    @if (!string.IsNullOrEmpty(SubtitleText))
+
+    @if (Picture is not null)
     {
-        <div class="d-pin__sub">@SubtitleText</div>
+        @* motion.js: this picture flies in from the picker and on to the nav. *@
+        <div class="d-pin__avatar">@Picture</div>
     }
 
-    <div class="@DotsCssClass" aria-live="polite" aria-atomic="true"
-         aria-label="@L.Get("pin.aria_entered_fmt", _buffer.Length)">
-        @for (int i = 0; i < DotCount; i++)
+    <div class="d-pin__title" @key="TitleText">@TitleText</div>
+
+    <div class="d-pin__msg">
+        @if (!string.IsNullOrEmpty(Error))
         {
-            <span class="@($"d-pin__dot {(i < _buffer.Length ? "is-on" : "")}")"></span>
+            <div class="d-pin__note d-pin__note--error" role="alert" @key="@($"e{_errors}")">@Error</div>
+        }
+        else if (!string.IsNullOrEmpty(SubtitleText))
+        {
+            <div class="d-pin__note" @key="SubtitleText">@SubtitleText</div>
         }
     </div>
 
-    @if (!string.IsNullOrEmpty(Error))
-    {
-        <div class="d-pin__error" role="alert">@Error</div>
-    }
+    @* A new key = a new element, so the shake plays once per failed attempt. *@
+    <div class="@($"d-pin__dots {(_failedLength > 0 ? "is-wrong" : "")}")" @key="_errors"
+         aria-live="polite" aria-atomic="true"
+         aria-label="@L.Get("pin.aria_entered_fmt", _buffer.Length)">
+        @for (int i = 0; i < MaxLength; i++)
+        {
+            <span class="@DotCssClass(i)" style="--i: @i"></span>
+        }
+    </div>
 
     <div class="d-pin__keys">
-        @for (int n = 1; n <= 9; n++)
+        @foreach (var digit in "123456789")
         {
-            var digit = n;
-            <button type="button" class="d-pin__key tv-focus" disabled="@Busy"
-                    aria-label="@L.Get("pin.aria_digit_fmt", digit)"
-                    @onclick="@(() => Push(digit.ToString()[0]))">
-                @digit
-            </button>
+            @Digit(digit)
         }
-        @* Bottom row: OK / 0 / backspace *@
-        <button type="button" class="d-pin__key d-pin__key--ok tv-focus"
-                disabled="@(Busy || _buffer.Length < MinLength)"
-                aria-label="@L["pin.ok"]" @onclick="SubmitAsync">
-            @if (Busy)
-            {
-                <Spinner Size="sm" />
-            }
-            else
-            {
-                <DIcon Name="check" Size="20" />
-            }
-        </button>
-        <button type="button" class="d-pin__key tv-focus" disabled="@Busy"
-                aria-label="@L.Get("pin.aria_digit_fmt", 0)"
-                @onclick="@(() => Push('0'))">
-            0
-        </button>
-        <button type="button" class="d-pin__key d-pin__key--back tv-focus" disabled="@Busy"
-                aria-label="@L["pin.aria_backspace"]"
+        <button type="button" class="d-pin__key d-pin__key--back tv-focus"
+                aria-disabled="@Aria(Busy)" aria-label="@L["pin.aria_backspace"]"
                 @onclick="OnBackspace">
-            <DIcon Name="x" Size="20" />
+            <DIcon Name="backspace" Size="26" Stroke="1.4" />
+            @Ripple('<')
+        </button>
+        @Digit('0')
+        <button type="button" class="@($"d-pin__key d-pin__key--ok tv-focus {(CanSubmit ? "is-ready" : "")}")"
+                aria-disabled="@Aria(Busy || !CanSubmit)" aria-label="@L["pin.ok"]"
+                @onclick="SubmitAsync">
+            <DIcon Name="check" Size="24" />
         </button>
     </div>
 
@@ -91,13 +83,13 @@
         <div class="d-pin__links">
             @if (OnForgot.HasDelegate)
             {
-                <button type="button" class="d-pin__cancel tv-focus" @onclick="OnForgotClick">
+                <button type="button" class="d-pin__link tv-focus" @onclick="OnForgotClick">
                     @L["pin.forgot"]
                 </button>
             }
             @if (ShowCancel)
             {
-                <button type="button" class="d-pin__cancel tv-focus" @onclick="OnCancelClick">
+                <button type="button" class="d-pin__link tv-focus" @onclick="OnCancelClick">
                     @L["pin.cancel"]
                 </button>
             }
@@ -106,7 +98,7 @@
 </div>
 
 @code {
-    /// <summary>Fires on OK / Enter (≥ <see cref="MinLength"/> digits) or when
+    /// <summary>Fires on ✓ / Enter (≥ <see cref="MinLength"/> digits) or when
     /// the <see cref="MaxLength"/>-th digit lands. Argument = the typed PIN.</summary>
     [Parameter] public EventCallback<string> OnSubmit { get; set; }
 
@@ -118,6 +110,9 @@
     /// <summary>Show the Cancel link (and let Escape cancel). Off for the
     /// blocking "Set a PIN" step, which has no way back.</summary>
     [Parameter] public bool ShowCancel { get; set; } = true;
+
+    /// <summary>Whose PIN this is — an <c>Avatar</c> above the title.</summary>
+    [Parameter] public RenderFragment? Picture { get; set; }
 
     /// <summary>Display name of the target user (e.g. "Anna"). Used in the
     /// "Sign in as Anna" headline.</summary>
@@ -135,8 +130,12 @@
     [Parameter] public int MinLength { get; set; } = 4;
     [Parameter] public int MaxLength { get; set; } = 6;
 
-    /// <summary>Disables the keys while the parent verifies on the server.</summary>
+    /// <summary>The parent is verifying on the server: keys ignore presses.</summary>
     [Parameter] public bool Busy { get; set; }
+
+    /// <summary>The PIN was accepted — the dots turn green while the parent
+    /// gets the next page ready.</summary>
+    [Parameter] public bool Success { get; set; }
 
     /// <summary>Bump to clear the typed digits from the parent (e.g. between
     /// the "enter" and "repeat" steps of PIN setup).</summary>
@@ -147,21 +146,25 @@
     // reference the injected L (it runs before DI), so we localise at render.
     private const string DefaultSubtitle = " pin.subtitle";
 
-    /// <summary>When non-null, renders the red error row + triggers a single
-    /// shake animation on the dots.</summary>
+    /// <summary>When non-null, replaces the subtitle and shakes the dots.</summary>
     [Parameter] public string? Error { get; set; }
 
     private string _buffer = "";
     private string? _lastError;
     private int _lastReset;
-    private bool _shake;
+    private int _errors;          // failed attempts shown so far
+    private int _failedLength;    // keeps the row as long as the PIN it rejects
+    private char _pressed;        // last key + a counter: replays its ripple
+    private int _presses;
     private ElementReference _root;
     // Enter submits only while the keypad ROOT has focus. With a key button
     // focused (mouse click, TV remote D-pad), Enter / OK is that button's
     // own click — handling it here too would submit before the digit lands.
     private bool _rootFocused;
 
-    private int DotCount => Math.Max(MinLength, Math.Min(MaxLength, _buffer.Length));
+    private bool CanSubmit => _buffer.Length >= MinLength;
+
+    private int DotCount => Math.Max(MinLength, Math.Max(_buffer.Length, _failedLength));
 
     private string TitleText => string.IsNullOrEmpty(Title)
         ? (string.IsNullOrEmpty(UserName) ? L["pin.title_default"] : L.Get("pin.title_for_user", UserName))
@@ -170,7 +173,23 @@
     private string SubtitleText =>
         Subtitle == DefaultSubtitle ? L["pin.subtitle"] : (Subtitle ?? "");
 
-    private string DotsCssClass => $"d-pin__dots{(_shake ? " is-shake" : "")}";
+    private string RootCssClass =>
+        $"d-pin{(Success ? " is-success" : Busy ? " is-busy" : "")}";
+
+    private string DotCssClass(int i) =>
+        $"d-pin__dot{(i < _buffer.Length ? " is-on" : "")}{(i < DotCount ? "" : " is-spare")}";
+
+    private static string Aria(bool value) => value ? "true" : "false";
+
+    private RenderFragment Digit(char d) =>
+        @<button type="button" class="d-pin__key tv-focus" aria-disabled="@Aria(Busy)"
+                 aria-label="@L.Get("pin.aria_digit_fmt", d)" @onclick="@(() => Push(d))">
+            @d
+            @Ripple(d)
+        </button>;
+
+    private RenderFragment? Ripple(char key) => key != _pressed ? null :
+        @<span class="d-pin__ripple" aria-hidden="true" @key="_presses"></span>;
 
     protected override void OnParametersSet()
     {
@@ -178,7 +197,8 @@
         // attempt, not on every re-render.
         if (Error is not null && Error != _lastError)
         {
-            _shake = true;
+            _errors++;
+            _failedLength = _buffer.Length;
             _buffer = "";
         }
         _lastError = Error;
@@ -186,37 +206,32 @@
         if (ResetToken != _lastReset)
         {
             _lastReset = ResetToken;
+            _failedLength = 0;
             _buffer = "";
         }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
-        {
-            // Auto-focus the dialog so keyboard input lands here without a
-            // tab from the user. Browsers ignore .Focus() on non-tabbable
-            // elements unless tabindex >= 0, hence tabindex="0" on the root.
-            try { await _root.FocusAsync(); } catch { }
-        }
-        if (_shake)
-        {
-            // Reset after one frame so the animation plays once per error.
-            _shake = false;
-            StateHasChanged();
-        }
+        if (!firstRender) return;
+        // Auto-focus the dialog so keyboard input lands here without a
+        // tab from the user. Browsers ignore .Focus() on non-tabbable
+        // elements unless tabindex >= 0, hence tabindex="0" on the root.
+        try { await _root.FocusAsync(); } catch { }
     }
 
     private async Task Push(char c)
     {
         if (Busy || _buffer.Length >= MaxLength) return;
+        Flash(c);
+        _failedLength = 0;
         _buffer += c;
         if (_buffer.Length == MaxLength) await SubmitAsync();
     }
 
     private async Task SubmitAsync()
     {
-        if (Busy || _buffer.Length < MinLength) return;
+        if (Busy || !CanSubmit) return;
         // Don't clear here — the parent either moves on (success) or sets
         // Error, whose OnParametersSet wipes the buffer.
         await OnSubmit.InvokeAsync(_buffer);
@@ -225,7 +240,14 @@
     private void OnBackspace()
     {
         if (Busy || _buffer.Length == 0) return;
+        Flash('<');
         _buffer = _buffer[..^1];
+    }
+
+    private void Flash(char key)
+    {
+        _pressed = key;
+        _presses++;
     }
 
     private Task OnCancelClick() => OnCancel.InvokeAsync();

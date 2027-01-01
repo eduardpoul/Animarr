@@ -64,30 +64,9 @@
     color: color-mix(in oklch, var(--on-accent) 80%, transparent);
 }
 
-/* Loading — Fluent spinner ring + caption. */
-.catalog-loading {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    padding: 80px 24px;
-    min-height: 280px;
-}
-.catalog-loading__ring {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: 3px solid var(--ink-3);
-    border-top-color: var(--accent-hi);
-    animation: library-loading-spin 0.9s linear infinite;
-}
-.catalog-loading__label {
-    font-size: 14px;
-    line-height: 20px;
-    color: var(--text-dim);
-}
-@keyframes library-loading-spin { to { transform: rotate(360deg); } }
+/* A chip's place while the page loads. */
+.catalog-chip-skel { display: block; height: 32px; flex-shrink: 0; }
+.catalog-chip-skel ::deep .d-skel { height: 100%; border-radius: var(--radius-pill); }
 
 /* ── Mobile / tablet (≤ 959px): chips scroll in one row. */
 @media (max-width: 959px) {

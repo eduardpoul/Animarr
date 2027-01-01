@@ -1,17 +1,12 @@
-@implements IAsyncDisposable
+@implements IDisposable
 @inject IAnimarrApiClient Api
-@inject NavigationManager Nav
-@inject Animarr.UI.Services.ServerAddressProvider ServerAddr
-
-@using Microsoft.AspNetCore.SignalR.Client
+@inject IdentificationFeed Identification
 
 @*
     Catalog filter-bar chip that opens the NeedsReview modal inline.
 
-    Server-side equivalent used IdentificationQueueProcessorService.ItemIdentified
-    to refresh the count whenever an item was identified. The WASM/MAUI version
-    subscribes to the IdentificationHub which forwards the same event, plus
-    listens for the NeedsReviewCountChanged push for direct count updates.
+    The count is read once and then follows the NeedsReviewCountChanged push,
+    which arrives over the connection MainLayout holds (IdentificationFeed).
 *@
 
 @if (_count > 0)
@@ -34,12 +29,11 @@
 
     private int  _count;
     private bool _open;
-    private HubConnection? _hub;
 
     protected override async Task OnInitializedAsync()
     {
+        Identification.NeedsReviewCountChanged += OnCountPushed;
         await RefreshCountAsync();
-        await ConnectHubAsync();
     }
 
     private async Task RefreshCountAsync()
@@ -52,26 +46,14 @@
         catch { /* network blip — keep last value */ }
     }
 
-    private async Task ConnectHubAsync()
+    private void OnCountPushed(int count) => InvokeAsync(() =>
     {
-        var hubUri = ServerAddr.HubUri(Nav.Uri, ApiRoutes.HubIdentification);
-        _hub = Animarr.UI.Services.AnimarrHub.Build(hubUri);
-
-        _hub.On<NeedsReviewCountEnvelope>(
-            IdentificationHubMethods.NeedsReviewCountChanged,
-            env => InvokeAsync(() =>
-            {
-                // Pushed after every queue event, mostly with the same count —
-                // re-render only when it moved.
-                if (env.Count == _count) return Task.CompletedTask;
-                _count = env.Count;
-                StateHasChanged();
-                return Task.CompletedTask;
-            }));
-
-        try { await _hub.StartAsync(); }
-        catch { /* hub not available — chip still works on next OnInitialized */ }
-    }
+        // Pushed after every queue event, mostly with the same count —
+        // re-render only when it moved.
+        if (count == _count) return;
+        _count = count;
+        StateHasChanged();
+    });
 
     private async Task OnDialogClose()
     {
@@ -80,8 +62,5 @@
         StateHasChanged();
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        if (_hub is not null) await _hub.DisposeAsync();
-    }
+    public void Dispose() => Identification.NeedsReviewCountChanged -= OnCountPushed;
 }
