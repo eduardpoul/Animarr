@@ -9,11 +9,19 @@
 # new Ubuntu the day MCR flips the default — while several stages below
 # assume Noble (glibc 2.39: the Vulkan llama build, the libva overlay). Bump
 # both with each monthly .NET servicing release.
-ARG DOTNET_SDK_TAG=10.0.402-noble
-ARG DOTNET_RUNTIME_TAG=10.0.13-noble
+ARG DOTNET_SDK_TAG=10.0.405-noble
+ARG DOTNET_RUNTIME_TAG=10.0.16-noble
+# The stages that only prepare native tools (llama.cpp, ffmpeg, libva) start from
+# plain Ubuntu, the same release the .NET images are built on: on the .NET tags
+# every monthly bump threw their cache away and compiled llama.cpp again.
+ARG UBUNTU=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
-# Build stage
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_SDK_TAG} AS build
+# Build stage — on the build machine's own architecture (--platform): the output
+# is IL + WASM + static files, the same whatever CPU made it, and the linux-x64
+# native assets come from `-r linux-x64` below. On an Apple Silicon Mac the
+# image's linux/amd64 would otherwise run all of this under emulation
+# (publish: 78 s instead of 22 s).
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:${DOTNET_SDK_TAG} AS build
 
 # Install Node.js 24 LTS (apt ships Node 18 which is too old for
 # @tailwindcss/oxide 4.x used by Animarr.Web's stylesheet build).
@@ -23,11 +31,16 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends nodejs && \
     rm -rf /var/lib/apt/lists/*
 
-# Install WASM build tooling — Animarr.Web.Client compiles to WebAssembly, and
-# the .NET SDK image doesn't include wasm-tools by default. Without this the
-# build of the WASM client (which Animarr.Web ProjectReferences for static-
-# file hosting) fails with "missing wasm-tools workload".
-RUN dotnet workload install wasm-tools
+# AOT=1 compiles the WASM client ahead of time: pages compute faster, but the
+# first visit downloads 7.1 MB instead of 3.6 MB and the publish takes ~70 s
+# longer. Only that needs the wasm-tools workload (+ Python for emscripten); the
+# default, interpreted client publishes without it.
+#   docker build --build-arg AOT=1 …
+ARG AOT=0
+RUN if [ "$AOT" = 1 ]; then \
+        apt-get update && apt-get install -y --no-install-recommends python3 && \
+        rm -rf /var/lib/apt/lists/* && dotnet workload install wasm-tools; \
+    fi
 
 WORKDIR /src
 
@@ -42,21 +55,21 @@ RUN dotnet restore "src/Animarr.Web/Animarr.Web.csproj"
 # Install node deps for Animarr.UI (the Tailwind build target lives there
 # since Phase 5 hard cutover stripped Razor + Tailwind from Animarr.Web).
 # Platform-specific optional packages (@tailwindcss/oxide-linux-x64-gnu)
-# are resolved by running `npm install` from inside the Linux container.
+# are resolved by running `npm ci` from inside the Linux container.
 # Only package*.json are copied first, so this layer stays cached until the
 # npm dependencies change instead of re-running on every source edit.
 # (.dockerignore keeps the host's node_modules out of the COPY . . below.)
 COPY ["src/Animarr.UI/package.json", "src/Animarr.UI/package-lock.json", "src/Animarr.UI/"]
 WORKDIR "/src/src/Animarr.UI"
-RUN npm install
+RUN npm ci --no-audit --no-fund
 
 WORKDIR /src
 COPY . .
 
 WORKDIR "/src/src/Animarr.UI"
-# Explicitly recompile Tailwind. The MSBuild BuildTailwindCSS target has
-# Inputs="Styles/*.css" Outputs="wwwroot/app.css" — when COPY brings both
-# Styles/ source and an already-tracked wwwroot/app.css output into the
+# Explicitly recompile Tailwind. The MSBuild BuildTailwindCSS target compares
+# timestamps (Styles/, *.razor → wwwroot/app.css) — when COPY brings both the
+# sources and an already-tracked wwwroot/app.css output into the
 # image at the same layer timestamp, MSBuild's incremental check decides
 # the output is up-to-date and skips the rebuild. Result: a stale compiled
 # CSS overrides any changes the developer made to Styles/. Running the
@@ -79,12 +92,14 @@ WORKDIR "/src/src/Animarr.Web"
 # WASM client keeps browser-wasm. (Don't add -r to the `dotnet restore` above:
 # a restore-time RID does flow into the WASM client and fails.)
 FROM build AS publish
+ARG AOT=0
 # The commit the image is built from, appended to the version ("0.7.0+4a0e701",
 # shown in Settings › About). The build context has no usable .git (worktrees),
 # so pass it: docker build --build-arg ANIMARR_COMMIT=$(git rev-parse --short HEAD)
 ARG ANIMARR_COMMIT=
 RUN dotnet publish "Animarr.Web.csproj" -c Release -r linux-x64 --self-contained false \
-        -o /app/publish /p:UseAppHost=false /p:SourceRevisionId=${ANIMARR_COMMIT}
+        -o /app/publish /p:UseAppHost=false /p:SourceRevisionId=${ANIMARR_COMMIT} \
+        $([ "$AOT" = 1 ] && echo /p:AnimarrAot=true)
 
 # llama.cpp server binaries for the built-in ("embedded") LLM provider. We copy
 # just the llama-server executable from the official images:
@@ -103,15 +118,18 @@ FROM ghcr.io/ggml-org/llama.cpp:server-b11669@sha256:8ffe0d28ff5261cc2f78ca1f67d
 # base as the runtime image. The prebuilt :server-vulkan image is linked against
 # a newer glibc (2.43) and fails to load in dotnet/aspnet:10.0. Build tooling
 # stays in this throwaway stage; only the binary + its .so reach the final image.
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_SDK_TAG} AS llama-vulkan
+# No web UI (the app talks to the API only): from a shallow clone the build can't
+# tell its version and downloads the UI's `latest`, which breaks older sources.
+FROM ${UBUNTU} AS llama-vulkan
 ARG LLAMA_CPP_REF=b11669
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git cmake ninja-build build-essential \
+        git ca-certificates cmake ninja-build build-essential \
         libvulkan-dev glslc glslang-tools spirv-headers spirv-tools && \
     rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "$LLAMA_CPP_REF" https://github.com/ggml-org/llama.cpp /src/llama.cpp && \
     cmake -S /src/llama.cpp -B /src/llama.cpp/build -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF && \
+        -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF \
+        -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF && \
     cmake --build /src/llama.cpp/build -j --target llama-server
 # Collect the binary + its shared libs. `cp -P` keeps the soname symlink chain
 # (libX.so -> libX.so.0 -> libX.so.0.N.M) as symlinks: plain cp dereferenced
@@ -141,7 +159,7 @@ RUN mkdir -p /opt/out && \
 # digest) and update FFMPEG_URL + FFMPEG_SHA256. The archive holds just
 # `ffmpeg` + `ffprobe`. The `-version` check below fails the build if the archive
 # is corrupt or the wrong arch.
-FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_RUNTIME_TAG} AS ffmpeg
+FROM ${UBUNTU} AS ffmpeg
 ARG FFMPEG_URL=https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-1/jellyfin-ffmpeg_8.1.3-1_portable_linux64-gpl.tar.xz
 ARG FFMPEG_SHA256=b86dc023c64a5a9a410e6e3a938a970460214fae78f31c1553c9f88f1c289b6a
 RUN apt-get update &&     apt-get install -y --no-install-recommends curl xz-utils ca-certificates &&     rm -rf /var/lib/apt/lists/* &&     curl -fsSL -o /tmp/ffmpeg.tar.xz "$FFMPEG_URL" &&     echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - &&     mkdir -p /opt/ffmpeg/bin &&     tar -xJf /tmp/ffmpeg.tar.xz -C /opt/ffmpeg/bin ffmpeg ffprobe &&     chmod +x /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe &&     /opt/ffmpeg/bin/ffmpeg -version
@@ -153,7 +171,7 @@ RUN apt-get update &&     apt-get install -y --no-install-recommends curl xz-uti
 # (a tiny meson project, libdrm the only dep) and overlay it over the distro
 # libs in the final stage. Same soname (libva.so.2) — mesa's radeonsi VA
 # driver keeps working, ABI is backward compatible.
-FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_RUNTIME_TAG} AS libva
+FROM ${UBUNTU} AS libva
 ARG LIBVA_URL=https://github.com/intel/libva/archive/refs/tags/2.22.0.tar.gz
 ARG LIBVA_SHA256=467c418c2640a178c6baad5be2e00d569842123763b80507721ab87eb7af8735
 RUN apt-get update && \

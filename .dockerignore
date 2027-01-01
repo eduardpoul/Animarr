@@ -34,6 +34,7 @@
 
 # Not part of the server build
 src/Animarr.App/
+src/Animarr.Mac/
 design_v2/
 docs/
 artifacts/

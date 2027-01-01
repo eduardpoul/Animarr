@@ -20,16 +20,16 @@
          keeps it — and the Roslyn / MSBuild / Humanizer graph it drags in, ~25 MB
          incl. 13 satellite-language dirs — out of the publish output and the
          Docker image; the dotnet-ef tool still loads it from the build output. -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.AI" Version="10.11.0" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
     <PackageReference Include="MonoTorrent" Version="3.0.2" />
     <!-- Hosts the WASM client's _framework bundle + maps SPA fallback. -->
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.13" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.16" />
     <!-- v4 auth: BCrypt for password hashing (work factor 12, ~250ms verify).
          BCrypt.Net-Next is the canonical .NET fork — actively maintained. -->
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />

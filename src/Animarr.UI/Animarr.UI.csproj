@@ -12,8 +12,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.13" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.13" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -22,13 +22,17 @@
 
   <!-- Tailwind CSS build — compiles Styles/app.css (tokens + components +
        fluent shims) into wwwroot/app.css before the Razor static-asset
-       pipeline picks it up. Node is required only at build time (the
-       Dockerfile installs it in the build stage). -->
-  <Target Name="BuildTailwindCSS" BeforeTargets="Build" Inputs="@(_TailwindInputs)" Outputs="wwwroot/app.css">
-    <ItemGroup>
-      <_TailwindInputs Include="Styles/*.css" />
-    </ItemGroup>
-    <Exec Command="npm install --no-audit --no-fund --silent" WorkingDirectory="$(MSBuildProjectDirectory)" ContinueOnError="false" />
+       pipeline picks it up (BeforeBuild: a target hooked before "Build" runs
+       after everything Build depends on). Node is required only at build time
+       (the Dockerfile installs it in the build stage).
+       The inputs are listed outside the target: inside, they don't exist yet
+       when MSBuild compares them, and the target is always skipped. -->
+  <ItemGroup>
+    <_TailwindInputs Include="Styles/*.css;Components/**/*.razor;package.json" />
+  </ItemGroup>
+  <Target Name="BuildTailwindCSS" BeforeTargets="BeforeBuild" Inputs="@(_TailwindInputs)" Outputs="wwwroot/app.css">
+    <Exec Command="npm ci --no-audit --no-fund --silent" WorkingDirectory="$(MSBuildProjectDirectory)" ContinueOnError="false"
+          Condition="!Exists('node_modules/@tailwindcss/cli')" />
     <Exec Command="npm run css:build" WorkingDirectory="$(MSBuildProjectDirectory)" ContinueOnError="false" />
   </Target>
 
